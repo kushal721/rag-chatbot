@@ -1,6 +1,6 @@
 [project]
 name = "rag-chatbot"
-version = "0.0.0"
+version = "0.1.0"
 description = "RAG chatbot that answers only at full confidence, with review queue and accuracy reports"
 requires-python = ">=3.12"
 license = { text = "MIT" }
@@ -12,7 +12,7 @@ target-version = "py312"
 extend-exclude = ["web"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "DTZ", "SIM", "RUF"]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "DTZ", "SIM", "RUF", "T20"]  # T20: no print()
 ignore = []
 
 [tool.ruff.lint.per-file-ignores]
@@ -24,11 +24,14 @@ python_version = "3.12"
 strict = true
 ignore_missing_imports = true
 packages = ["app"]
+plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit", "tests/integration"]
 asyncio_mode = "auto"
-addopts = "-ra"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra --import-mode=importlib"
+pythonpath = ["."]
 
 [tool.coverage.run]
 source = ["app"]
