@@ -1,0 +1,39 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*service-account*.json
+credentials*.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Node
+node_modules/
+web/dist/
+
+# Evaluation output (keep reports out of git; CI uploads them as artifacts)
+reports/*
+!reports/.gitkeep
+
+# Uploaded documents other than the demo set
+uploads/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

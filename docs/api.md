@@ -1,0 +1,93 @@
+# API
+
+Base URL: `https://<service>.onrender.com`. JSON unless noted. Public endpoints never return confidence, drafts, checks or internal IDs (NFR-6).
+
+## Public
+
+### `GET /health`
+`200 {"status":"ok","version":"0.1.0"}`
+
+### `GET /suggestions`
+Starter questions for the chat UI (top approved groups / configured list).
+`200 {"questions": ["How long is the Annapurna Base Camp trek?", "What permits do I need?", "What's your refund policy?"]}`
+
+### `POST /chat`
+```json
+// request
+{ "session_id": "6f1c…(uuid)", "message": "How much is the ABC trek?" }
+```
+```json
+// 200 response
+{
+  "log_id": "0b7e…(uuid)",
+  "type": "answer",                       // answer | verified | clarification | fallback | limit | error
+  "message": "The Annapurna Base Camp trek costs USD 950 for 10 days, including permits and a guide.",
+  "sources": [
+    { "kind": "live", "label": "Trek prices", "as_of": "2027-01-05" },
+    { "kind": "document", "label": "Annapurna Base Camp Trek", "page": 1, "snippet": "The ABC trek is a 10-day…" }
+  ],
+  "related_questions": []                 // filled for fallback
+}
+```
+- `type = verified` → sources contain `{ "kind": "verified", "label": "Verified answer" }`
+- `type = fallback` → `message` is the fallback text, `related_questions` up to 3, `sources` empty
+- Validation: `session_id` UUID, `message` 1–500 chars → else `422`
+- Rate limit (per session or per client, `answer-pipeline.md` §10) → `200` with `type = "limit"` (so the UI can show it nicely)
+- CORS: `ALLOWED_ORIGINS` only
+
+### `POST /feedback`
+`{ "log_id": "0b7e…", "value": 1 }` (`1` = 👍, `-1` = 👎) → `200 {"ok": true}`. Only for answers shown in the last 24 h; one vote per log id (last wins).
+
+## Admin — `Authorization: Bearer <admin token>`
+
+| Method & path | Purpose |
+|---|---|
+| `POST /admin/login` `{password}` | → `{token}` (signed, `ADMIN_TOKEN_HOURS` validity); `401` wrong password; `429` + `Retry-After` after `ADMIN_LOGIN_MAX_ATTEMPTS` failures in `ADMIN_LOGIN_WINDOW_MINUTES` |
+| `GET /admin/review?list=unanswered\|thumbs_down\|recheck&page=1` | Review queue (unanswered sorted by `ask_count` desc) |
+| `GET /admin/groups/{id}` | Group detail: canonical question, ask count, latest answer + confidence + checks + reason + sources, recent questions in the group |
+| `POST /admin/groups/{id}/approve` `{answer_template?, review_by?}` | Approve draft (or edited text) → verified answer v1 + eval case. Live values in a draft are converted to placeholders automatically; any literal price/fee/date/seat/discount left → `422` (see below) |
+| `POST /admin/groups/{id}/out-of-scope` `{note?}` | Mark out of scope |
+| `POST /admin/groups/{id}/docs-missing` `{note}` | Mark docs missing info |
+| `PATCH /admin/groups/{id}` `{canonical_question?, topic?}` | Edit canonical text / topic |
+| `GET /admin/verified?status=active` | Verified answers list |
+| `GET /admin/verified/{id}/history` | All versions |
+| `PUT /admin/verified/{id}` `{answer_template, question?, review_by?}` | New version (old → superseded); same template validation → `422` |
+| `POST /admin/verified/{id}/retire` | Retire |
+| `POST /admin/verified/{id}/rechecked` | Clear `needs_recheck` |
+| `GET /admin/documents` | Documents with version, dates, chunk count |
+| `POST /admin/documents` (multipart: `file`, `slug`, `title`, `effective_date`, `valid_until?`) | Upload new document or new version; max `MAX_UPLOAD_MB`, PDF/MD/TXT |
+| `POST /admin/documents/{id}/retire` | Retire (chunks excluded) |
+| `GET /admin/live` | Data sets with source, row count, updated/synced time, stale flag |
+| `POST /admin/live` `{name, title, description, key_field, fields}` | Create data set |
+| `GET /admin/live/{dataset}/rows` | Rows |
+| `PUT /admin/live/{dataset}/rows/{key}` `{values}` | Upsert row (manual mode only; `409` if linked to sheet) |
+| `DELETE /admin/live/{dataset}/rows/{key}` | Delete row (manual mode only) |
+| `GET /admin/live/{dataset}/history` | Change history |
+| `POST /admin/live/{dataset}/import` (CSV) `?dry_run=true` | Validate + preview / apply |
+| `GET /admin/live/{dataset}/export` | CSV |
+| `POST /admin/live/{dataset}/sheet` `{sheet_url, range, column_map}` | Link sheet (runs a test sync first) |
+| `POST /admin/live/{dataset}/sheet/sync` | Sync now |
+| `DELETE /admin/live/{dataset}/sheet` | Unlink (data kept) |
+| `GET /admin/live/{dataset}/sync-log` | Sync runs |
+| `GET /admin/reports/live?from=2027-01-01&to=2027-01-31` or `?last_n=500` | Live report JSON (`&format=md\|csv` to export) |
+| `GET /admin/reports/eval` · `GET /admin/reports/eval/{run_id}` | Evaluation runs |
+| `GET /admin/insights?days=30` | Top questions, unmet demand, topics, trends, busiest hours |
+| `GET/PUT /admin/settings` `{bot_enabled}` | Settings |
+
+Template validation error (`answer-pipeline.md` §6):
+
+```json
+// 422
+{ "error": "literal_live_values",
+  "items": [ { "text": "USD 950", "start": 34, "end": 41, "kind": "money",
+               "suggestion": "{trek_prices.price_usd:abc|usd}" } ] }
+```
+
+## Internal — `Authorization: Bearer <CRON_SECRET>`
+
+| Path | Called by | Does |
+|---|---|---|
+| `POST /internal/sync-sheets` | `scheduled.yml` every 15 min | Sync all sheet-linked data sets → `{datasets, ok, partial, failed}` |
+| `POST /internal/cleanup` | `scheduled.yml` daily | Delete `question_log` rows older than `LOG_RETENTION_DAYS` (groups keep counts and canonical text); flag verified answers past `review_by` |
+
+The evaluation runs as a script (`python -m app.reports.eval_runner`) in GitHub Actions or locally, not via HTTP (it takes minutes).

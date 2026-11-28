@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to this project are documented here.
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- Project documentation: requirements, answer pipeline, architecture and data model, live data, accuracy reports, API, setup, testing, runbook, answer prompt, ADRs 0001–0007
+- AI agent rules (`AGENTS.md`), contributing guide, issue and PR templates
+- CI, scheduled jobs and evaluation workflows
+- Demo business config, live-data seed CSVs, sample-document plan, example evaluation cases
+- ADR-0008 entity guard: verified answers are returned directly, and questions grouped, only when they name the same trek/permit/offer (`answer-pipeline.md` §9; `entities` in `business.json`)
+- Per-client rate limit (`MAX_QUESTIONS_PER_IP_PER_DAY`, HMAC-hashed IP in `question_log.client_hash`) and admin login throttle (`answer-pipeline.md` §10)
+- Threshold calibration procedure (`answer-pipeline.md` §2.1, issue #10)
+
+### Changed
+- Verified-answer templates can't contain literal prices, fees, dates, seat counts, discounts or current live values; approve auto-converts them to placeholders, anything left → 422
+- Placeholders in verified answers used as LLM context are filled first and each value becomes an `L#` source accepted by SC-3
+- SC-3 live-question detection uses specific `live_field_triggers` phrases instead of generic `live_field_keywords` ("available", "date", "offer" removed)
+- Evaluation runs only against `TEST_DATABASE_URL` (no fallback to production) with `--prepare` to migrate, wipe and reseed; one run at a time; workflow input no longer interpolated into the shell script
+
+<!--
+Categories: Added, Changed, Deprecated, Removed, Fixed, Security.
+
+## [0.1.0] - YYYY-MM-DD
+### Added
+- Project skeleton with green CI (#1)
+-->

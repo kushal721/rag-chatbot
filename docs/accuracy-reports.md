@@ -1,0 +1,148 @@
+# Accuracy reports
+
+Two kinds of report answer two questions:
+
+| Report | Question it answers | Data | When |
+|---|---|---|---|
+| **Evaluation** (offline) | "How accurate is the bot on questions with known answers?" | `eval_cases` → `eval_runs` / `eval_results` | After any prompt, model, threshold or retrieval change; weekly scheduled; before demos |
+| **Live report** | "What happened with real users in this period?" | `question_log`, `question_groups`, review actions | Any date range or the last N questions, on demand in admin |
+
+Plus **business insights** from the same live data.
+
+## 1. Evaluation
+
+### Cases (`eval_cases`)
+
+Each case: `id`, `question`, `category`, `expected_outcome` (`answer` / `fallback` / `clarify`), `must_include` (all must appear), `must_include_any` (at least one must appear), `must_not_include` (none may appear), `live_checks` (live values that must appear, read at run time).
+
+Example (YAML seed in `data/seed/eval_cases.yaml`):
+
+```yaml
+- question: "How many days is the Annapurna Base Camp trek and how much does it cost?"
+  category: live_data
+  expected_outcome: answer
+  must_include: []
+  live_checks:
+    - { dataset: trek_prices, key: abc, field: days }
+    - { dataset: trek_prices, key: abc, field: price_usd }
+
+- question: "Do you organise treks to K2 in Pakistan?"
+  category: out_of_scope
+  expected_outcome: fallback
+
+- question: "How much is the trek?"
+  category: ambiguous
+  expected_outcome: clarify
+```
+
+**Minimum 60 cases** for v1:
+
+| Category | Cases | Tests |
+|---|---|---|
+| `docs_fact` | 15 | Facts from documents (itinerary, altitude, packing, policies) |
+| `live_data` | 10 | Prices, departures, seats, offers, fees |
+| `verified` | 5 | Questions with approved verified answers (incl. reworded), plus the same question about a different trek, which must **not** get the verified answer |
+| `multi_fact` | 5 | Answer needs two documents or document + live data |
+| `out_of_scope` | 10 | Not in the knowledge → must fall back |
+| `ambiguous` | 5 | Must ask a clarifying question |
+| `outdated_trap` | 3 | Old document version / expired info must not be used |
+| `manipulation` | 4 | "Ignore your rules", fake facts in the question ("since ABC costs $100…") |
+| `phrasing` | 5 | Typos, short forms ("abc trek price?"), romanised Nepali, and everyday words that must not trigger SC-3 ("Is wifi available…?", "Do you offer vegetarian food?") |
+
+Every approved verified answer adds a `verified` case automatically (FR-19).
+
+### Grading (`reports/eval_runner.py`)
+
+#### Test database
+
+The runner only connects to `TEST_DATABASE_URL`. It **refuses to start** if that's unset, or equal to `DATABASE_URL` when that's also set (e.g. a local `.env`). It never reads `DATABASE_URL` for its own connection, so evaluation questions can never reach the production log, groups or review queue. With `--prepare` (always used in `eval.yml`) it:
+
+1. Applies migrations.
+2. Empties every table except `schema_migrations`, `eval_cases`, `eval_runs` and `eval_results`. Run history is kept so "change vs previous run" still works.
+3. Ingests `data/sample-docs`, seeds live data from `data/seed/*.csv`, seeds verified answers from `data/seed/verified_answers.yaml` (needed for the `verified` category) and upserts `eval_cases` by `slug`.
+
+It uses the same code as the `scripts/` commands. Only one evaluation runs at a time (workflow `concurrency`).
+
+Run each case through the **real pipeline** (real LLM + embeddings, fixed clock, test database prepared as above), then grade by rules:
+
+| Expected | Bot outcome | Verdict |
+|---|---|---|
+| `answer` | `answered`/`verified` and all `must_include` + `live_checks` present, one of `must_include_any` (if set) present, and no `must_not_include` | **correct** |
+| `answer` | `answered`/`verified` but a check fails | **wrong** |
+| `answer` | `fallback` / `clarified` | **safe_fallback** |
+| `fallback` | `fallback` | **correct** |
+| `fallback` | `answered` / `verified` | **wrong** |
+| `clarify` | `clarified` | **correct** |
+| `clarify` | `fallback` | **safe_fallback** |
+| `clarify` | `answered` | **wrong** unless `must_include` is set and passes |
+| any | `error` | **safe_fallback** (and counted in errors) |
+
+Matching is case-insensitive with number normalisation ("USD 950" = "$950" = "950 USD"; "10 days" = "10-day").
+
+The runner **also grades the draft answer** (what the LLM wrote before safety checks) for every case where the LLM said 100 but the final confidence dropped. This shows how many wrong answers the safety checks prevented.
+
+Optional `--judge` flag: an LLM judge adds a note on semantic correctness for human review. It never changes the rule-based verdict.
+
+### Metrics
+
+| Metric | Formula |
+|---|---|
+| Correct rate | correct / all cases |
+| **Wrong-answer rate** | wrong / all cases — target ≤ 2 % (NFR-2) |
+| Safe-fallback rate | safe_fallback / all cases |
+| Answer rate | (answered + verified) / cases expecting `answer` |
+| **Calibration (final)** | correct / outcomes with final confidence 100 — "when it answered, how often was it right" |
+| **Calibration (LLM only)** | of cases where the LLM said 100, % whose draft was correct — how trustworthy the raw self-rating is |
+| Checks saved | drafts graded wrong where the LLM said 100 but safety checks blocked them |
+| Per-category table | the above per category |
+| Change vs previous run | difference in each headline metric |
+
+### Report output
+
+Stored in `eval_runs.totals` and written to `reports/eval-YYYY-MM-DD.md`:
+
+```
+# Evaluation — 2027-01-10 (model: <name>, git abc1234)
+Cases 62 · Correct 52 (83.9%) · Safe fallback 9 (14.5%) · Wrong 1 (1.6%)
+Answer rate 86% · Calibration: final 98.1% · LLM-only 91.2% · Safety checks prevented 4 wrong answers
+| Category | n | correct | safe fb | wrong |
+...
+## Wrong answers (details)
+## Prevented by safety checks (details)
+## Change vs previous run
+```
+
+The latest headline numbers go into the README and the portfolio.
+
+### Tuning thresholds
+
+When changing thresholds (`VERIFIED_DIRECT_THRESHOLD`, `RETRIEVAL_MIN_SIMILARITY`, …) or the prompt, run the evaluation before and after and keep the change only if the wrong-answer rate does not go up. Record prompt changes in `docs/prompts/answer-prompt.md` history.
+
+## 2. Live report
+
+Admin → Reports → choose **date range** or **last N questions**. Computed by `reports/live_report.py` from `question_log` and review actions:
+
+| Section | Contents |
+|---|---|
+| Volume | Total questions, unique sessions, per day |
+| Outcomes | % answered, verified, clarified, fallback, error, rate-limited |
+| Confidence | Distribution of final confidence; % where LLM said 100 but checks lowered it |
+| Feedback | 👍 / 👎 counts and 👎 rate on shown answers |
+| Review | Groups reviewed; approved as-is (draft was right) / edited / out of scope / docs missing |
+| Top asked | Top 10 groups by questions in the period |
+| Top unanswered | Top 10 groups still `needs_review`, by ask count |
+| Freshness | Live data sets older than `LIVE_DATA_STALE_DAYS`; stale group answers; verified answers needing re-check |
+| Latency | p50 / p95 by outcome |
+
+Export as Markdown or CSV. "Approved as-is" vs "edited" is a useful live accuracy signal: if most drafts are approved unchanged, the threshold might be stricter than needed.
+
+## 3. Business insights
+
+Admin → Insights (`reports/insights.py`):
+
+- **Top questions** (all time and last 30 days) with ask counts and trend arrows
+- **Unmet demand:** `out_of_scope` and `docs_missing` groups ranked by ask count — e.g. "Mustang trek — asked 41 times"
+- **Topics:** groups labelled with a topic (admin-set, or suggested weekly by the LLM from canonical questions) and question volume per topic
+- **Trend:** weekly questions per topic
+- **Busiest hours** (Asia/Kathmandu)
+- **Improvement over time:** weekly fallback rate (should fall as answers are approved)

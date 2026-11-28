@@ -1,0 +1,3 @@
+key,title,discount_percent,valid_until,conditions
+group4,Group discount,10,2027-06-30,"Groups of 4 or more booking together on the same departure"
+early_bird,Early bird,5,2027-05-31,"Book and pay the deposit at least 90 days before departure"

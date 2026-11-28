@@ -1,0 +1,5 @@
+key,permit_name,fee_npr,fee_usd
+acap,Annapurna Conservation Area Permit (demo value),3000,
+sagarmatha,Sagarmatha National Park Permit (demo value),3000,
+langtang_np,Langtang National Park Permit (demo value),3000,
+manaslu_rap,Manaslu Restricted Area Permit (demo value),,100

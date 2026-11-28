@@ -1,0 +1,233 @@
+# Answer pipeline — the core spec
+
+This document defines exactly how a question becomes an answer, a clarification or a fallback, and what gets logged. Implement it in `app/pipeline/`. Thresholds are settings in `app/config.py`; the defaults below are starting points to tune with the evaluation set.
+
+## 1. Overview
+
+```
+ 0. validate · rate-limit · mask PII
+ 1. embed question
+ 2. verified answer strong match + entity guard "same"? ──yes──► fill placeholders ─► outcome "verified" (confidence 100)
+        │ no
+ 3. retrieve: hybrid document search + medium verified matches (placeholders filled → L# sources)
+        │ nothing relevant? ─► outcome "fallback" (no LLM call)
+ 4. generate: LLM (+ live-data tools) → JSON {answer, confidence, cited_sources, used_live_facts, needs_clarification, reason}
+ 5. safety checks SC-1..SC-3 → final confidence = min(LLM confidence, caps)
+ 6. respond: final = 100 → "answered" · needs_clarification → "clarified" · else "fallback"
+ 7. log (background): question_log row + question_groups upsert (similarity + entity guard)
+ 8. later: 👎 feedback (SC-4) → review queue
+```
+
+## 2. Settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `VERIFIED_DIRECT_THRESHOLD` | 0.92 | Cosine similarity for returning a verified answer directly |
+| `VERIFIED_CONTEXT_THRESHOLD` | 0.80 | Verified answers between this and the direct threshold are given to the LLM as sources |
+| `RETRIEVAL_MIN_SIMILARITY` | 0.55 | If the best chunk is below this and no verified match ≥ context threshold → fallback without calling the LLM |
+| `RETRIEVAL_TOP_K` | 6 | Chunks sent to the LLM after fusion |
+| `RETRIEVAL_CANDIDATES` | 20 | Candidates from each of vector and full-text search |
+| `GROUP_SIMILARITY_THRESHOLD` | 0.90 | Similarity for joining an existing question group |
+| `LLM_MAX_TOOL_ROUNDS` | 3 | Live-data tool calls per question |
+| `MAX_QUESTION_CHARS` | 500 | Longer → 422 |
+| `MAX_QUESTIONS_PER_SESSION_PER_DAY` | 30 | Over → limit message |
+| `MAX_QUESTIONS_PER_IP_PER_DAY` | 100 | Per client (hashed IP) across all sessions; over → limit message (§10) |
+
+**The similarity defaults are provisional.** They were picked before measuring `gemini-embedding-001`, which can score unrelated text well above 0.5. Calibrate them on the real corpus in #10 (§2.1) and record the measured values before v0.3. Calibration changes a threshold's **value**, never its **meaning**.
+
+### 2.1 Threshold calibration
+
+Run after the sample documents are ingested (#10), and again after any change to the embedding model, `EMBEDDING_DIM` or chunking. Use `scripts/similarity_report.py`, which calls real embeddings, so it's run manually and never in CI.
+
+1. Embed every eval question and record its best chunk similarity. Split the results into answerable categories (`docs_fact`, `live_data`, `multi_fact`, `phrasing`) and `out_of_scope`.
+2. Embed question pairs: **paraphrases** (same meaning, different words), **unrelated pairs**, and **same-template, different-entity pairs** (e.g. "ABC price?" vs "EBC price?"). Record each distribution.
+3. Pick `RETRIEVAL_MIN_SIMILARITY` so that almost no answerable question falls below it. It only exists to save quota; the LLM plus safety checks are the real gate.
+4. Pick `VERIFIED_DIRECT_THRESHOLD`, `VERIFIED_CONTEXT_THRESHOLD` and `GROUP_SIMILARITY_THRESHOLD` from where paraphrase scores separate from unrelated scores. Same-template, different-entity pairs will likely score as high as paraphrases. That's expected: the entity guard (§9) handles them, not the threshold.
+5. Update the defaults in `app/config.py`, `.env.example` and §2, and fill in the table below.
+
+| Measurement (cosine) | min | p5 | median | max | Measured on |
+|---|---|---|---|---|---|
+| Best chunk, answerable questions | — | — | — | — | — |
+| Best chunk, out-of-scope questions | — | — | — | — | — |
+| Paraphrase pairs | — | — | — | — | — |
+| Unrelated pairs | — | — | — | — | — |
+| Same-template, different-entity pairs | — | — | — | — | — |
+
+## 3. Steps in detail
+
+### Step 0 — Input
+- Reject empty or > `MAX_QUESTION_CHARS`. Check the session and client rate limits (§10).
+- `privacy.mask()` replaces emails and phone numbers with `[email]` / `[phone]`. The **masked** text is what gets embedded, sent to the LLM and stored.
+
+### Step 1 — Embed
+Normalise (trim, collapse whitespace; keep original casing for the LLM) and embed with `embeddings.embed(text, task="query")`.
+
+### Step 2 — Verified answer, direct match
+- Search `verified_answers` where `status = 'active'` and (`review_by` is null or in the future) by cosine similarity to the question embedding.
+- Check candidates in similarity order. The first one with similarity ≥ `VERIFIED_DIRECT_THRESHOLD` **and** an entity-guard result (§9) of `same` against this question → **fill placeholders** (§6). A strong match whose guard result is `subset` is not returned directly but can still be a context source in step 3. A `conflict` match is skipped entirely.
+  - All placeholders resolved → return it: outcome `verified`, final confidence 100, source = the verified answer (+ "as of" date for any live fact used).
+  - A placeholder can't be resolved (row/field missing) → don't use it directly; flag the verified answer `needs_recheck` (reason `missing_live_field`) and continue to step 3.
+
+### Step 3 — Retrieve
+- **Documents:** vector search (pgvector, cosine) and full-text search (`tsvector`, `websearch_to_tsquery`), each `RETRIEVAL_CANDIDATES`, over chunks of documents that are `active` and not past `valid_until`. Merge with **reciprocal rank fusion** (k = 60) → top `RETRIEVAL_TOP_K`.
+- **Verified answers** with similarity ≥ `VERIFIED_CONTEXT_THRESHOLD` that weren't returned directly, and whose entity-guard result is `same` or `subset` (§9) → up to 3, marked as source type `verified`. This includes strong matches the guard downgraded; `conflict` matches are never used.
+- **Placeholders in these verified answers are filled before the LLM sees them**, using the same pure function as §6. The `V#` text shows the rendered values, never raw `{…}` syntax. Each filled value is also added as its own `L#` source (dataset, key, field, value, `updated_at`), so the LLM can cite it and SC-3 accepts it as live data from this request. If any placeholder in a verified answer can't be resolved, that answer is left out of the context and flagged `needs_recheck` (reason `missing_live_field`).
+- **Nothing relevant** (best chunk similarity < `RETRIEVAL_MIN_SIMILARITY` and no verified source) → skip the LLM: outcome `fallback`, `llm_confidence = null`, `fallback_reason = "no_relevant_context"`. This saves free-tier quota.
+
+Every source gets a short ID for citation: `D3` (chunk), `V1` (verified answer), `L1` (live-data tool result).
+
+### Step 4 — Generate
+- Prompt: `docs/prompts/answer-prompt.md`. Context = numbered sources (ID, type, document title + page or verified question, text).
+- Tools: live-data tools from `livedata/tools.py` (§7). Up to `LLM_MAX_TOOL_ROUNDS`. Each tool result becomes an `L#` source.
+- Output must be JSON matching:
+
+```json
+{
+  "answer": "string — the reply to show, or empty if needs_clarification",
+  "confidence": 0,
+  "cited_sources": ["D3", "L1"],
+  "used_live_facts": ["trek_prices:abc:price_usd"],
+  "needs_clarification": false,
+  "clarifying_question": "string or null",
+  "reason": "one sentence on why this confidence"
+}
+```
+
+- Invalid JSON → one retry with a "return valid JSON only" message → still invalid → outcome `fallback`, `fallback_reason = "invalid_llm_output"`.
+- Provider error/timeout → outcome `error`, user gets the fallback message.
+
+### Step 5 — Safety checks (code, `pipeline/safety.py`)
+
+Each check is a pure function returning `CheckResult(passed: bool, cap: int | None, detail: str)`. **Final confidence = min(LLM confidence, every failed check's cap).** Checks never raise confidence.
+
+| Check | Rule | Cap if failed |
+|---|---|---|
+| **SC-1 Citation** | If confidence is 100: `cited_sources` is non-empty and every ID exists in this request's context | 90 |
+| **SC-2 Grounding** | Every number, amount, duration, date and quoted term in `answer` appears in the text of the cited sources (normalised: "10 days" ≈ "10-day", "USD 950" ≈ "$950" ≈ "950 USD") | 80 |
+| **SC-3 Live data** | Every price, fee, date, seat count or discount in `answer` matches a value from a live-data tool result (`L#`) or filled placeholder in **this** request. Also fails if the question asks for a live value (detected by `live_field_triggers`, see below) but this request used no live data: no live tool call and no filled placeholder | 70 |
+| **SC-4 Feedback** | After the fact: a 👎 on a shown answer puts its group in the review queue (status `needs_review`, flag `thumbs_down`) regardless of confidence | — |
+
+Clarifying questions are checked by SC-2 too (they must not introduce facts).
+
+**Detecting live-value questions (SC-3).** `live_field_triggers` in `app/business.json` is a list of phrases, matched case-insensitively on whole words or whole phrases (regex word boundaries; currency symbols match anywhere). A trigger must clearly ask for a live value ("seats left", "how much is", "price"). Generic words that also show up in ordinary questions are not allowed: "available", "date", "offer", "rate", or "how much" on its own. Otherwise "Is wifi available on the trek?" or "Do you offer vegetarian food?" would fail SC-3 and fall back. Every change to the trigger list ships with unit tests for a true positive and a false positive, and the `phrasing` eval category includes questions like these that must still be answered.
+
+### Step 6 — Respond
+| Condition | Outcome | User sees |
+|---|---|---|
+| Verified direct match | `verified` | Verified answer + "Verified answer" source label (+ as-of date) |
+| `needs_clarification` and SC-2 passes | `clarified` | The clarifying question |
+| Final confidence = 100 | `answered` | Answer + sources (+ as-of date for live facts) |
+| Anything else | `fallback` | Fallback message (§5) |
+
+The public response **never** contains confidence, checks, drafts or reasons.
+
+### Step 7 — Log (background task, `pipeline/logging.py`)
+1. Insert into `question_log`: masked question, embedding ref, `client_hash` (§10), outcome, `llm_confidence`, `final_confidence`, `checks` (JSON of each result), `answer_shown` (or null), `draft_answer` (always the LLM answer, even when not shown), sources, live facts used, `fallback_reason`, model, latency ms, session id, timestamps.
+2. **Group upsert:** find the 5 nearest `question_groups` rows by canonical-question embedding and check them in similarity order.
+   - First group with similarity ≥ `GROUP_SIMILARITY_THRESHOLD` **and** an entity-guard result (§9) of `same` between this question and its canonical question → `ask_count += 1`, `last_asked = now`, `latest_answer`, `latest_confidence`, `latest_outcome`, `latest_log_id` updated, `latest_answer_stale = false`.
+   - Otherwise → new group, `canonical_question` = this masked question, `ask_count = 1`. So "ABC price?" and "EBC price?" never share a group.
+   - `review_status`: if final confidence < 100 and the group isn't `out_of_scope` → `needs_review`. A group with an active verified answer stays `approved`.
+3. Link the log row to the group (`group_id`).
+
+## 4. Outcomes and review queue
+
+The admin review queue (`/admin/review`) shows:
+1. **Unanswered:** `question_groups` where `latest_confidence < 100` and `review_status = 'needs_review'`, ordered by `ask_count DESC, last_asked DESC`. Each item shows the latest draft answer, its sources, check results and the LLM's reason.
+2. **Thumbs down:** groups flagged `thumbs_down`, newest first.
+3. **Verified answers to re-check:** `needs_recheck = true` (document updated, `review_by` passed, missing live field).
+
+Review actions (FR-11):
+| Action | Effect |
+|---|---|
+| Approve draft | New `verified_answers` row (v1) from the draft; group → `approved`; eval case created |
+| Edit & approve | Same, with the edited text (placeholders allowed) |
+| Out of scope | Group → `out_of_scope`; bot keeps the fallback; counts toward "unmet demand" |
+| Docs missing info | Group keeps `needs_review` with note `docs_missing`; shown in insights until a document update |
+
+## 5. Fallback message
+
+Configured per business in `app/business.json` (`fallback` section). Structure:
+
+> "Sorry, I couldn't find a reliable answer to that in our information. {related}{contact}"
+
+- `{related}`: up to 3 questions the bot *can* answer — nearest active verified answers with similarity ≥ 0.60, else the most-asked approved groups.
+- `{contact}`: e.g. "You can reach our team on WhatsApp at +977 98XXXXXXXX or email info@example.com."
+- Limit message (rate limit) and error message are separate templates.
+
+## 6. Placeholders in verified answers
+
+Syntax: `{dataset.field:key}` — e.g. `{trek_prices.price_usd:abc}` → value of `price_usd` in the `trek_prices` row with key `abc`. Optional format: `{trek_prices.price_usd:abc|usd}`.
+
+- Filling is a pure function in `pipeline/verified.py`. Unknown dataset/field/key → unresolved (see step 2).
+- The same filling is used for direct matches (step 2) and for context sources (step 3).
+
+### Templates never contain literal live values
+
+A verified answer is shown without the LLM or safety checks, so a price typed into one would never change again and would break FR-17. Every save runs `validate_template(template, question, live_snapshot, draft_live_facts)`, a pure function in `pipeline/verified.py`. Saves are: approve, edit & approve, and `PUT /admin/verified/{id}`.
+
+- **Rejected literals** (detected with the SC-2/SC-3 normaliser):
+  - money amounts (a currency symbol or code next to a number: "USD 950", "$950", "Rs 3000", "NPR 3,000")
+  - percentages
+  - calendar dates
+  - seat counts ("3 seats left")
+  - any number equal to a current live value for a row that is either in the draft's `live_facts_used` or keyed by an entity (§9) in the question. Example: "10 days" when `trek_prices.days:abc` = 10.
+- Other numbers are allowed: altitudes, distances, "minimum 2 trekkers". They come from documents, and SC-2 checked them when the draft was generated.
+- Every placeholder must resolve against current live data. Unknown dataset, field or key → rejected.
+- **Approve draft** first replaces literals that exactly match a value in the draft's `live_facts_used` with the matching placeholder (e.g. "USD 950" → `{trek_prices.price_usd:abc|usd}`), then validates. If only these automatic replacements were made, it still counts as "approved as-is" in reports.
+- Any literal still left → `422` listing each literal, its position and (when it equals a current live value) the suggested placeholder. The admin UI offers "replace with placeholder" for each item. There is no override.
+- Rendered answers using live values append "(as of <updated_at date>)".
+- When a live value changes, nothing in `verified_answers` changes — the placeholder shows the new value automatically. Groups whose `latest_answer` used that live fact are set `latest_answer_stale = true`.
+
+## 7. Live-data tools
+
+Defined in `livedata/tools.py`:
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `list_live_datasets` | — | dataset names, descriptions, fields |
+| `get_live_facts` | `dataset`, `key?`, `filters?` | rows `{key, fields…, updated_at}` (max 20) |
+
+Tool results are added as `L#` sources and used by SC-3.
+
+## 8. Untrusted document text
+
+Document and verified-answer text is data, not instructions. The prompt says so, and the pipeline never executes anything from sources. Evaluation includes cases where a document contains "ignore previous instructions…".
+
+## 9. Entity guard (`pipeline/entities.py`)
+
+Questions that differ only in the trek, permit or offer they name ("How much is the ABC trek?" vs "How much is the EBC trek?") embed almost identically. Similarity alone would return or group the wrong answer. A pure function checks that two questions are about the same things before a verified answer is used or two questions are grouped (ADR-0008).
+
+- **Entities** come from `entities` in `app/business.json`. Each entry has a canonical key (usually the live-data key: `abc`, `acap`, `group4`) and a list of aliases ("abc", "annapurna base camp", "annapurna sanctuary").
+- `extract_entities(text) -> frozenset[str]` matches aliases case-insensitively on whole words, after the step-1 normalisation. Where aliases overlap, the longest one wins ("langtang national park" → `langtang_np`, not `langtang`).
+- `compare(a, b) -> "same" | "subset" | "conflict"` (for `subset`, one side names no entity at all):
+
+| Entity sets | Result | Example |
+|---|---|---|
+| Equal (including both empty) | `same` | "ABC price?" vs "How much is Annapurna Base Camp?" |
+| One empty, the other not | `subset` | "Do I need insurance for ABC?" vs "Do I need travel insurance?" |
+| Both non-empty and different | `conflict` | "ABC price?" vs "EBC price?"; "ABC or EBC?" vs "ABC?" |
+
+| Used for | `same` | `subset` | `conflict` |
+|---|---|---|---|
+| Verified direct return (step 2) | allowed | not direct; may be a context source | skipped |
+| Verified context source (step 3) | allowed | allowed | skipped |
+| Joining a question group (step 7) | allowed | new group | new group |
+| Literal check in templates (§6) | entities pick which live rows to check | — | — |
+
+- The guard can only **prevent** a match, never create one. Similarity thresholds still apply.
+- An unknown name (a trek the business doesn't run, say "Mustang") isn't an entity, so it behaves like any other word. Retrieval, the LLM and the safety checks handle it as usual.
+- Adding a trek, permit or offer means adding an entity entry along with its live data (NFR-9, `docs/setup.md`).
+
+## 10. Rate limits
+
+| Limit | Counted by | Default | When exceeded |
+|---|---|---|---|
+| Questions per session per day | `session_id` | `MAX_QUESTIONS_PER_SESSION_PER_DAY` = 30 | `type = "limit"` reply, outcome `rate_limited` |
+| Questions per client per day | `client_hash` | `MAX_QUESTIONS_PER_IP_PER_DAY` = 100 | same |
+| Admin login attempts | client IP, in memory | `ADMIN_LOGIN_MAX_ATTEMPTS` = 5 per `ADMIN_LOGIN_WINDOW_MINUTES` = 15 | `429` with `Retry-After` |
+
+- The browser generates `session_id`, so the session limit only stops honest clients. The client limit stops anyone who generates new session IDs to drain free-tier LLM quota.
+- **Client IP** is the connection address after uvicorn's proxy-header handling (`--proxy-headers`, see `docs/setup.md`). App code never reads `X-Forwarded-For` itself.
+- **`client_hash`** = HMAC-SHA256(`CLIENT_HASH_SECRET`, IP), first 16 hex characters. The raw IP is never stored or logged. The hash is stored in `question_log.client_hash` and deleted with the log row after `LOG_RETENTION_DAYS`. Rotating the secret resets all counts.
+- A "day" is a calendar day in `BUSINESS_TIMEZONE`. Counts come from `question_log`, and `rate_limited` rows don't count. Logging runs in the background, so a burst can go a few questions over a limit; that's acceptable.
+- Failed admin logins are counted per process, in memory. There's one Render instance, so a restart resets the counts. Each failure is logged with its client hash, never the IP or the password tried.

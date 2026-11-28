@@ -1,0 +1,63 @@
+name: Scheduled jobs
+
+# Times are UTC (Nepal = UTC+05:45).
+#   every 15 min  -> sync Google-Sheet-linked live data (FR-16)
+#   00:15 UTC     -> daily cleanup: log retention + verified-answer review dates (#32)
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+    - cron: "15 0 * * *"
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Which job to run"
+        required: true
+        default: sync-sheets
+        type: choice
+        options: [sync-sheets, cleanup]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      API_URL: ${{ secrets.API_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: Pick endpoint
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            JOB="${{ inputs.job }}"
+          elif [ "${{ github.event.schedule }}" = "15 0 * * *" ]; then
+            JOB="cleanup"
+          else
+            JOB="sync-sheets"
+          fi
+          echo "path=/internal/$JOB" >> "$GITHUB_OUTPUT"
+
+      - name: Skip if not configured yet
+        id: guard
+        run: |
+          if [ -z "$API_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "API_URL or CRON_SECRET not set; skipping."; echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Wake the server (free tier sleeps when idle)
+        if: steps.guard.outputs.skip != 'true'
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS --max-time 60 "$API_URL/health"; then exit 0; fi
+            echo "Not awake yet (attempt $i)"; sleep 15
+          done
+          echo "Server did not wake up"; exit 1
+
+      - name: Call endpoint
+        if: steps.guard.outputs.skip != 'true'
+        run: |
+          curl -fsS --max-time 120 -X POST \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$API_URL${{ steps.pick.outputs.path }}"

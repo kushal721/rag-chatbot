@@ -1,0 +1,119 @@
+{
+  "name": "Yeti Ridge Treks",
+  "description": "a (fictional) trekking agency in Thamel, Kathmandu offering guided treks in Nepal",
+  "timezone": "Asia/Kathmandu",
+  "contact": {
+    "whatsapp": "+977 9800000000",
+    "email": "hello@yetiridge.example",
+    "office_hours": "Sunday–Friday, 9:00–18:00"
+  },
+  "fallback": {
+    "message": "Sorry, I couldn't find a reliable answer to that in our information.",
+    "related_intro": "I can help with questions like:",
+    "contact_line": "For anything else, our team is happy to help on WhatsApp ({whatsapp}) or by email ({email}), {office_hours}.",
+    "limit_message": "You've reached today's question limit. Please contact our team on WhatsApp ({whatsapp}) or email ({email}).",
+    "error_message": "Sorry, something went wrong on our side. Please try again in a minute, or contact us on WhatsApp ({whatsapp})."
+  },
+  "starter_questions": [
+    "How long is the Annapurna Base Camp trek?",
+    "What permits do I need for the Everest region?",
+    "What is your cancellation and refund policy?",
+    "What should I pack for a trek in spring?"
+  ],
+  "live_field_triggers": [
+    "price",
+    "prices",
+    "cost",
+    "costs",
+    "how much is",
+    "how much does",
+    "how much for",
+    "fee",
+    "fees",
+    "permit fee",
+    "rate for",
+    "departure date",
+    "departure dates",
+    "next departure",
+    "departures",
+    "when do you depart",
+    "seats left",
+    "seats available",
+    "any seats",
+    "spaces left",
+    "fully booked",
+    "sold out",
+    "discount",
+    "discounts",
+    "promo",
+    "special offer",
+    "current offers",
+    "deal",
+    "kati",
+    "kati ho",
+    "paisa",
+    "rupees",
+    "rs",
+    "npr",
+    "usd",
+    "dollars",
+    "$"
+  ],
+  "entities": {
+    "abc": [
+      "abc",
+      "annapurna base camp",
+      "annapurna sanctuary",
+      "abc trek"
+    ],
+    "ebc": [
+      "ebc",
+      "everest base camp",
+      "everest",
+      "ebc trek"
+    ],
+    "langtang": [
+      "langtang",
+      "langtang valley"
+    ],
+    "poon_hill": [
+      "poon hill",
+      "poonhill",
+      "ghorepani",
+      "ghorepani poon hill"
+    ],
+    "manaslu": [
+      "manaslu",
+      "manaslu circuit"
+    ],
+    "acap": [
+      "acap",
+      "annapurna conservation area permit",
+      "annapurna permit"
+    ],
+    "sagarmatha": [
+      "sagarmatha",
+      "sagarmatha national park",
+      "sagarmatha permit"
+    ],
+    "langtang_np": [
+      "langtang national park",
+      "langtang park permit"
+    ],
+    "manaslu_rap": [
+      "manaslu restricted area permit",
+      "manaslu rap",
+      "restricted area permit"
+    ],
+    "group4": [
+      "group discount",
+      "group of 4",
+      "groups of 4"
+    ],
+    "early_bird": [
+      "early bird",
+      "early-bird"
+    ]
+  },
+  "privacy_notice": "Questions are saved without personal details to improve our answers. Please don't share passport, card or other private information here."
+}

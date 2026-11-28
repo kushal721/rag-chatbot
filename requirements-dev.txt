@@ -1,0 +1,9 @@
+-r requirements.txt
+# Dev / test dependencies. Pin versions in issue #1.
+pytest
+pytest-asyncio
+pytest-cov
+respx
+ruff
+mypy
+types-PyYAML

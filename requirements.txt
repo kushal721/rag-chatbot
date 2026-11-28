@@ -1,0 +1,13 @@
+# Runtime dependencies. Issue #1: pin each to the current version (pkg==x.y.z) once installed.
+fastapi
+uvicorn[standard]
+httpx
+pydantic
+pydantic-settings
+psycopg[binary,pool]
+pgvector
+pypdf
+python-multipart
+pyyaml
+google-auth
+tzdata

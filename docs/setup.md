@@ -1,0 +1,76 @@
+# Setup
+
+From zero to a running deployment, about 1–2 hours the first time. Keep every key in `.env` locally and in Render / GitHub secrets — never in the repo.
+
+## 1. Local tools
+
+Python 3.12, Node 20+, Git, Antigravity / VS Code.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env
+```
+
+## 2. AI keys
+
+- **Gemini** (embeddings, and optional LLM): aistudio.google.com → *Get API key* → `GEMINI_API_KEY`. Embedding model `gemini-embedding-001` with output dimension `EMBEDDING_DIM=768`.
+- **Groq** (default LLM): console.groq.com → *API Keys* → `GROQ_API_KEY`; choose a model that supports JSON output and tool calling → `LLM_MODEL`.
+- Free tiers are rate-limited and change over time; over the limit returns HTTP 429, not a bill. Free-tier data may be used by providers — demo data must be fictional.
+
+## 3. Supabase (Postgres + pgvector)
+
+1. supabase.com → New project (region near your Render region).
+2. *Database → Extensions* → enable **vector** (`create extension if not exists vector;` is also in `001_init.sql`).
+3. *Project settings → Database → Connection string* → **pooler** URI → `DATABASE_URL`.
+4. `python scripts/migrate.py` — applies `db/migrations/*.sql` in order, tracked in `schema_migrations`.
+5. Free projects pause after about a week of inactivity — see the runbook.
+
+## 4. Load demo data
+
+```bash
+python scripts/ingest.py data/sample-docs          # parse, chunk, embed, store documents
+python scripts/seed_live_data.py data/seed         # create live data sets + rows from CSVs
+python scripts/seed_eval.py data/seed/eval_cases.yaml
+```
+
+## 5. Google Sheets (optional live-data source)
+
+1. console.cloud.google.com → new project → *APIs & Services → Enable* **Google Sheets API**.
+2. *Credentials → Create credentials → Service account* → *Keys → Add key → JSON*.
+3. Put the JSON on one line in `GOOGLE_SERVICE_ACCOUNT_JSON` (or base64 in `_B64`).
+4. To link a sheet: share it with the service account's email (**Viewer**), then link it from Admin → Live data.
+
+## 6. Security settings
+
+| Variable | Value |
+|---|---|
+| `ADMIN_PASSWORD` | strong password |
+| `ADMIN_TOKEN_SECRET`, `CRON_SECRET`, `CLIENT_HASH_SECRET` | random: `python -c "import secrets;print(secrets.token_urlsafe(32))"` |
+| `ALLOWED_ORIGINS` | `http://localhost:5173,https://<web>.vercel.app` |
+
+## 7. Run locally
+
+```bash
+uvicorn app.main:app --reload          # API on :8000, docs at /docs
+cd web && npm install && npm run dev   # chat on :5173, admin on :5173/admin
+```
+
+## 8. Deploy
+
+**API → Render:** New Web Service from the repo · Build `pip install -r requirements.txt` · Start `uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'` · Free instance · add all env vars · check `/health`. Free instances sleep after 15 minutes idle; the first request after that is slow. `--proxy-headers` makes the real client IP available for the per-client rate limit. Trusting every forwarder (`'*'`) is safe on Render because the service can only be reached through Render's proxy; don't copy that flag to a host that is reachable directly.
+
+**Web → Vercel:** New project · root `web` · env `VITE_API_URL=https://<service>.onrender.com` · add the Vercel URL to `ALLOWED_ORIGINS`.
+
+## 9. GitHub
+
+- *Settings → Secrets → Actions:* `API_URL`, `CRON_SECRET` (scheduled jobs); `TEST_DATABASE_URL`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `LLM_MODEL` (evaluation workflow). `TEST_DATABASE_URL` must be a **separate** Postgres with pgvector (e.g. a second free Supabase project). The evaluation wipes and reseeds it, and the workflow fails if it isn't set. Never point it at production.
+- *Settings → Branches:* protect `main` — require PR + status check **CI / checks**.
+
+## Checklist
+
+- [ ] `/health` ok on Render
+- [ ] A docs question gets an answer with a source; an unrelated question gets the fallback
+- [ ] Changing a price in Admin → Live data changes the bot's answer
+- [ ] Review queue shows unanswered groups; approving one makes the next identical question answer directly
+- [ ] `scheduled.yml` sync job and `eval.yml` evaluation run succeed from the Actions tab
