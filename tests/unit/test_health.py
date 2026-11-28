@@ -41,3 +41,12 @@ def test_cors_allows_only_configured_origins() -> None:
 def test_production_without_secrets_refuses_to_start() -> None:
     with pytest.raises(RuntimeError, match="ADMIN_PASSWORD"):
         create_app(settings(app_env="production"))  # type: ignore[arg-type]
+
+
+def test_tests_never_read_developer_env() -> None:
+    """The module-level app is built from isolated settings (tests/conftest.py), not the
+    developer's shell or `.env`, so e.g. APP_ENV=production can't break the test run."""
+    import app.main
+
+    assert app.main.app.state.settings.app_env == "test"
+    assert Settings.model_config.get("env_file") is None
