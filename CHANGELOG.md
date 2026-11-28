@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ## [Unreleased]
 
 ### Added
+- Project skeleton per `AGENTS.md` layout, typed settings for every `.env.example` variable (production start fails on missing secrets), `GET /health`, pinned dependencies (#1)
 - Project documentation: requirements, answer pipeline, architecture and data model, live data, accuracy reports, API, setup, testing, runbook, answer prompt, ADRs 0001–0007
 - AI agent rules (`AGENTS.md`), contributing guide, issue and PR templates
 - CI, scheduled jobs and evaluation workflows
@@ -15,6 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - Threshold calibration procedure (`answer-pipeline.md` §2.1, issue #10)
 
 ### Changed
+- Ruff now enforces no `print()` (`T20`); CI `web` job detects `web/` in a step (job-level `hashFiles` is not supported) (#1)
 - Verified-answer templates can't contain literal prices, fees, dates, seat counts, discounts or current live values; approve auto-converts them to placeholders, anything left → 422
 - Placeholders in verified answers used as LLM context are filled first and each value becomes an `L#` source accepted by SC-3
 - SC-3 live-question detection uses specific `live_field_triggers` phrases instead of generic `live_field_keywords` ("available", "date", "offer" removed)
