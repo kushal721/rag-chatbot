@@ -15,6 +15,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - Per-client rate limit (`MAX_QUESTIONS_PER_IP_PER_DAY`, HMAC-hashed IP in `question_log.client_hash`) and admin login throttle (`answer-pipeline.md` §10)
 - Threshold calibration procedure (`answer-pipeline.md` §2.1, issue #10)
 
+- Database schema `001_init.sql` (all tables, HNSW + GIN indexes, constraints), `scripts/migrate.py` with checksum-protected `schema_migrations`, async connection pool (Supabase pooler safe), repo pattern with `SettingsRepo` and `FakeRepo`; CI runs database tests against a Postgres + pgvector service (#2)
+
 ### Changed
 - Ruff now enforces no `print()` (`T20`); CI `web` job detects `web/` in a step (job-level `hashFiles` is not supported) (#1)
 - Verified-answer templates can't contain literal prices, fees, dates, seat counts, discounts or current live values; approve auto-converts them to placeholders, anything left → 422

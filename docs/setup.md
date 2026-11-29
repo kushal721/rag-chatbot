@@ -23,7 +23,7 @@ cp .env.example .env
 1. supabase.com → New project (region near your Render region).
 2. *Database → Extensions* → enable **vector** (`create extension if not exists vector;` is also in `001_init.sql`).
 3. *Project settings → Database → Connection string* → **pooler** URI → `DATABASE_URL`.
-4. `python scripts/migrate.py` — applies `db/migrations/*.sql` in order, tracked in `schema_migrations`.
+4. `python scripts/migrate.py` — applies `db/migrations/*.sql` in order in one transaction, tracked in `schema_migrations` with a checksum per file. It refuses to run if an applied migration file was edited (add a new numbered file instead). `--test` targets `TEST_DATABASE_URL`.
 5. Free projects pause after about a week of inactivity — see the runbook.
 
 ## 4. Load demo data

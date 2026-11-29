@@ -139,6 +139,8 @@ eval_results (id bigserial pk, run_id uuid references eval_runs, case_id uuid re
 settings (key text pk, value jsonb)     -- e.g. bot_enabled
 ```
 
+Integrity rules beyond the columns: at most one `active` document per `slug` (partial unique index); a verified answer can be superseded by at most one newer version (`supersedes_id` unique); deleting a `question_log` row (retention) clears `question_groups.latest_log_id` and keeps the group. Applied migrations are tracked in `schema_migrations (filename, checksum, applied_at)`.
+
 Useful indexes: `question_groups (review_status, ask_count desc)`, `question_log (created_at)`, `question_log (session_id, created_at)`, `question_log (client_hash, created_at)`, HNSW on `question_groups.embedding` and `verified_answers.embedding`, `verified_answers (status)`.
 
 ## 4. Request flows
