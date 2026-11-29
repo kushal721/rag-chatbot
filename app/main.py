@@ -11,6 +11,8 @@ from pydantic import BaseModel
 
 from app import __version__
 from app.config import Settings, get_settings
+from app.repo import postgres_repos
+from app.repo.db import create_pool
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +36,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # One shared client for all outbound HTTP (LLM, embeddings, Sheets).
         async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as http:
             app.state.http = http
-            logger.info("startup complete", extra={"app_env": settings.app_env})
-            yield
+            app.state.pool = None
+            app.state.repos = None
+            if settings.database_url is not None:
+                pool = create_pool(settings.database_url.get_secret_value())
+                # wait=False: start even if the DB is briefly unreachable; requests that need
+                # it fail gracefully instead (AGENTS.md rule 12).
+                await pool.open(wait=False)
+                app.state.pool = pool
+                app.state.repos = postgres_repos(pool)
+            logger.info(
+                "startup complete",
+                extra={"app_env": settings.app_env, "database": app.state.pool is not None},
+            )
+            try:
+                yield
+            finally:
+                if app.state.pool is not None:
+                    await app.state.pool.close()
 
     app = FastAPI(title="rag-chatbot", version=__version__, lifespan=lifespan)
     app.state.settings = settings

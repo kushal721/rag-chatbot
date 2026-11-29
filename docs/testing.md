@@ -58,7 +58,13 @@ CI runs unit + integration tests. The evaluation uses real API keys and runs fro
 
 ## 3. Integration tests
 
-FastAPI test client with fakes (or `TEST_DATABASE_URL` Postgres with pgvector when set):
+FastAPI test client with fakes, plus database tests against Postgres + pgvector at `TEST_DATABASE_URL`:
+
+- **CI** starts a throwaway `pgvector/pgvector:pg17` service container and sets `TEST_DATABASE_URL`, so database tests run on every PR without secrets.
+- **Locally** database tests are skipped unless `TEST_DATABASE_URL` is set (e.g. to a disposable hosted Postgres). No local database is required.
+- Each database test runs in its own freshly migrated schema (`tests/integration/conftest.py`), dropped afterwards.
+- Repo contract tests run the same cases against the `FakeRepo` area and the Postgres implementation, so the fake can't drift from real behaviour.
+
 - `/chat` happy path → `answer` with sources; response contains **no** confidence/draft fields
 - Verified direct match → `verified`; placeholder renders current live value
 - No relevant context → `fallback` without calling the LLM
