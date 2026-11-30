@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ### Added
 - Embeddings client (`app/embeddings.py`): Gemini `gemini-embedding-001` via `batchEmbedContents`, query/document task types, `EMBEDDING_DIM` output, L2-normalised vectors, batching, retries on 429/5xx/network errors honouring `Retry-After` or Google `retryDelay` with capped exponential backoff; `FakeEmbedder`; `scripts/check_embeddings.py` real-API smoke check (#5)
+- Document parsing (`app/ingest/parse.py`): PDF text per page (encrypted, corrupted and scanned PDFs rejected with a reason), Markdown with validated front matter (`slug`, `title`, `effective_date`, `valid_until`), plain text; size limit, allowed types, content must match extension, UTF-8 only (#6)
 
 ## [0.1.0] - 2026-11-30
 
