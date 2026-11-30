@@ -9,6 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - Embeddings client (`app/embeddings.py`): Gemini `gemini-embedding-001` via `batchEmbedContents`, query/document task types, `EMBEDDING_DIM` output, L2-normalised vectors, batching, retries on 429/5xx/network errors honouring `Retry-After` or Google `retryDelay` with capped exponential backoff; `FakeEmbedder`; `scripts/check_embeddings.py` real-API smoke check (#5)
 - Document parsing (`app/ingest/parse.py`): PDF text per page (encrypted, corrupted and scanned PDFs rejected with a reason), Markdown with validated front matter (`slug`, `title`, `effective_date`, `valid_until`), plain text; size limit, allowed types, content must match extension, UTF-8 only (#6)
 - Heading-aware chunking (`app/ingest/chunk.py`): sections by heading (a chunk never spans two), paragraphs packed to ~350 tokens with ~50 tokens of sentence overlap, tables/lists/code blocks never split, heading kept with its first block, heading path per chunk and prepended for embedding, PDF page ranges (#7)
+- Sample documents for Yeti Ridge Treks (13 fictional Markdown files: five treks, permits, packing, altitude safety, current and outdated booking policy, FAQ, about us, prompt-injection test page) with a test enforcing the folder rules: no prices, fees, dates, seat counts or discounts; valid front matter; itinerary lengths match live data (#8)
 
 ## [0.1.0] - 2026-11-30
 
