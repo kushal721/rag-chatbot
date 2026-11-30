@@ -36,7 +36,9 @@ One FastAPI backend, one Postgres database (with pgvector and full-text search),
 | `livedata/*` | Data sets, rows, history, staleness, sheet sync, LLM tools |
 | `reports/*` | Evaluation runner, live reports, insights queries |
 | `repo/*` | All SQL |
+| `pipeline/limits.py` | Daily question limits per session and per client (Kathmandu calendar day) |
 | `privacy.py` | Masking emails/phones, client hashing (HMAC of IP), retention cleanup |
+| `clock.py` | Injectable clock; logic never calls `datetime.now()` |
 
 ## 2. Chunking (ingest/chunk.py)
 

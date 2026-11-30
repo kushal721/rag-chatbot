@@ -44,6 +44,7 @@ app/
   main.py                # FastAPI app, routers, startup (shared httpx client, DB pool)
   config.py              # Settings incl. all thresholds
   business.py            # business.json model + loader (validated at startup)
+  clock.py               # Clock protocol + SystemClock (inject; never datetime.now() in logic)
   api/
     chat.py              # POST /chat, POST /feedback
     admin.py             # /admin/* routes
@@ -57,6 +58,7 @@ app/
     safety.py            # SC-1..SC-4 safety checks (pure functions)
     fallback.py          # fallback + clarification messages, suggestions
     logging.py           # question_log + question_groups upsert
+    limits.py            # daily question limits per session / client
   ingest/
     parse.py             # PDF/MD/TXT -> text with page numbers
     chunk.py             # heading-aware chunking (keeps tables/lists together)

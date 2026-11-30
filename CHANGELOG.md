@@ -17,6 +17,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 - Database schema `001_init.sql` (all tables, HNSW + GIN indexes, constraints), `scripts/migrate.py` with checksum-protected `schema_migrations`, async connection pool (Supabase pooler safe), repo pattern with `SettingsRepo` and `FakeRepo`; CI runs database tests against a Postgres + pgvector service (#2)
 - Business config loader (`app/business.py`): validates `business.json` at startup incl. entity aliases (no alias on two entities), SC-3 triggers (no generic words), template placeholders and time zone (#3)
+- Privacy masking (`privacy.mask()`: emails, Nepali and international phones; prices, dates and altitudes untouched), client hashing (HMAC of IP), daily question limits per session and per client counted from `question_log` in Kathmandu days, injectable clock (#4)
 
 ### Changed
 - Ruff now enforces no `print()` (`T20`); CI `web` job detects `web/` in a step (job-level `hashFiles` is not supported) (#1)
