@@ -76,7 +76,8 @@ app/
   llm.py
   privacy.py             # PII masking
 db/migrations/           # 001_init.sql, 002_..., never edit an applied one
-scripts/                 # migrate.py, ingest.py, seed_live_data.py, seed_eval.py, similarity_report.py
+scripts/                 # migrate.py, ingest.py, seed_live_data.py, seed_eval.py, similarity_report.py,
+                         # check_embeddings.py (real API smoke check, never in CI)
 reports/                 # evaluation output (git-ignored)
 data/
   sample-docs/           # fictional Yeti Ridge Treks documents

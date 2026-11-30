@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Added
+- Embeddings client (`app/embeddings.py`): Gemini `gemini-embedding-001` via `batchEmbedContents`, query/document task types, `EMBEDDING_DIM` output, L2-normalised vectors, batching, retries on 429/5xx/network errors honouring `Retry-After` or Google `retryDelay` with capped exponential backoff; `FakeEmbedder`; `scripts/check_embeddings.py` real-API smoke check (#5)
+
 ## [0.1.0] - 2026-11-30
 
 Milestone **v0.1 Foundation**: project skeleton, settings, database schema, business config, privacy masking and question limits. No chat answers yet; the answer engine arrives in v0.3.
