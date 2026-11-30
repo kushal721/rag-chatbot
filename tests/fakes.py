@@ -1,14 +1,19 @@
 """Test doubles (docs/testing.md section 1).
 
 `FakeRepo` is an in-memory implementation of every repo protocol; each area is added
-alongside its Postgres implementation. FakeLLM, FakeEmbedder and FakeSheets arrive with the
-modules they stand in for.
+alongside its Postgres implementation. FakeLLM and FakeSheets arrive with the modules they
+stand in for.
 """
 
 import copy
+import hashlib
+import math
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
+from app.embeddings import EmbeddingTask
 from app.repo import Repos
 from app.repo.settings import Json
 
@@ -28,6 +33,37 @@ class FixedClock:
 
     def advance(self, delta: timedelta) -> None:
         self._now += delta
+
+
+class FakeEmbedder:
+    """Deterministic embeddings: a hashed bag of words, unit length.
+
+    Texts sharing words get a higher cosine similarity, so retrieval and grouping tests
+    behave sensibly; the same text always gives the same vector. Task is ignored.
+    """
+
+    def __init__(self, dim: int = 768) -> None:
+        self.dim = dim
+        self.calls: list[tuple[list[str], EmbeddingTask]] = []
+
+    async def embed(self, texts: Sequence[str], task: EmbeddingTask) -> list[list[float]]:
+        if any(not t.strip() for t in texts):
+            raise ValueError("cannot embed blank text")
+        self.calls.append((list(texts), task))
+        return [self.vector(text) for text in texts]
+
+    def vector(self, text: str) -> list[float]:
+        values = [0.0] * self.dim
+        for token in re.findall(r"[a-z0-9]+", text.lower()) or ["<none>"]:
+            digest = hashlib.sha256(token.encode()).digest()
+            index = int.from_bytes(digest[:4], "big") % self.dim
+            values[index] += 1.0 if digest[4] & 1 else -1.0
+        norm = math.sqrt(sum(v * v for v in values))
+        return [v / norm for v in values]
+
+
+def cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    return sum(x * y for x, y in zip(a, b, strict=True))
 
 
 class FakeSettingsRepo:
