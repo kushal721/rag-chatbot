@@ -63,6 +63,7 @@ FastAPI test client with fakes, plus database tests against Postgres + pgvector 
 - **CI** starts a throwaway `pgvector/pgvector:pg17` service container and sets `TEST_DATABASE_URL`, so database tests run on every PR without secrets.
 - **Locally** database tests are skipped unless `TEST_DATABASE_URL` is set (e.g. to a disposable hosted Postgres). No local database is required.
 - Each database test runs in its own freshly migrated schema (`tests/integration/conftest.py`), dropped afterwards.
+- Don't point the suite at Supabase's pooler. Each per-test schema is a separate connection setting, so Supavisor keeps a separate pool for each and the free tier (60 connections) runs out of slots after a few dozen tests. The Supabase `TEST_DATABASE_URL` in `.env` is for evaluation and calibration data; integration tests read `TEST_DATABASE_URL` only from the environment, never from `.env`, so a plain `pytest` never touches it.
 - Repo contract tests run the same cases against the `FakeRepo` area and the Postgres implementation, so the fake can't drift from real behaviour.
 
 - `/chat` happy path → `answer` with sources; response contains **no** confidence/draft fields
