@@ -1,4 +1,8 @@
-"""PII masking and client hashing (app/privacy.py)."""
+"""PII masking and client hashing (app/privacy.py).
+
+All phone numbers here are reserved for fiction (UK 020 7946 0xxx, US 555-01xx,
+AU 02 5550 xxxx) or obviously fake (all zeros), per AGENTS.md rule 10.
+"""
 
 import pytest
 
@@ -30,21 +34,21 @@ def test_masks_email(email: str) -> None:
         "980-000-0000",
         "980 000 0000",
         "+977 9800000000",
-        "+977-9812345678",
-        "+9779712345678",
+        "+977-9800000001",
+        "+9779700000002",
         "00977 9800000000",
         "977-9800000000",
         # Nepali landlines
-        "01-4123456",
-        "01 5123456",
-        "061-523456",
-        "014123456",
+        "01-4000000",
+        "01 5000000",
+        "061-500000",
+        "014000000",
         # International
         "+1 (415) 555-0132",
         "+44 20 7946 0958",
-        "+91 98765 43210",
-        "+61 2 9374 4000",
-        "+86 10 6552 9988",
+        "+91 90000 00000",
+        "+61 2 5550 0100",
+        "+86 10 0000 0000",
         "(415) 555-0132",
         "415.555.0132",
     ],
@@ -79,7 +83,7 @@ def test_leaves_non_pii_alone(text: str) -> None:
 
 
 def test_masks_several_items() -> None:
-    text = "I'm at +977 9800000000 or a@b.example; backup 01-4123456. Price for EBC?"
+    text = "I'm at +977 9800000000 or a@b.example; backup 01-4000000. Price for EBC?"
     assert mask(text) == "I'm at [phone] or [email]; backup [phone]. Price for EBC?"
 
 
