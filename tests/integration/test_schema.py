@@ -99,7 +99,9 @@ async def test_failed_migration_applies_nothing(database_url: str, schema: str) 
         with pytest.raises(psycopg.errors.SyntaxError):
             await apply(conn, broken)
         await conn.rollback()
-        cur = await conn.execute("select to_regclass('documents') as t")
+        # Schema-qualified: an unqualified name could resolve to public.documents on a
+        # database whose public schema is already migrated (e.g. Supabase).
+        cur = await conn.execute("select to_regclass(%s) as t", (f"{schema}.documents",))
         row = await cur.fetchone()
         assert row is not None and row["t"] is None
 
