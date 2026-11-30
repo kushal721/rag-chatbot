@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app import __version__
+from app.business import BusinessConfigError, load_business_config
 from app.config import Settings, get_settings
 from app.repo import postgres_repos
 from app.repo.db import create_pool
@@ -29,6 +30,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     missing = settings.missing_production_settings()
     if missing:
         raise RuntimeError(f"Missing required settings for production: {', '.join(missing)}")
+    business = load_business_config(settings.business_config_path)
+    if business.timezone != settings.business_timezone:
+        raise BusinessConfigError(
+            f"business.json timezone {business.timezone!r} differs from BUSINESS_TIMEZONE "
+            f"{settings.business_timezone!r}; set them to the same value"
+        )
     logging.basicConfig(level=settings.log_level)
 
     @asynccontextmanager
@@ -57,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="rag-chatbot", version=__version__, lifespan=lifespan)
     app.state.settings = settings
+    app.state.business = business
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,

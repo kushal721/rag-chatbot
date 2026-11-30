@@ -43,6 +43,7 @@ Add a dependency only with a reason in the PR. Prefer the standard library.
 app/
   main.py                # FastAPI app, routers, startup (shared httpx client, DB pool)
   config.py              # Settings incl. all thresholds
+  business.py            # business.json model + loader (validated at startup)
   api/
     chat.py              # POST /chat, POST /feedback
     admin.py             # /admin/* routes
