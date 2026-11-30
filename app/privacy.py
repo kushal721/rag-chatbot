@@ -19,7 +19,7 @@ _CANDIDATE = re.compile(r"(?<![\w+])\+?\(?\d[\d ().-]{5,}\d(?!\w)")
 _DATE = re.compile(r"(?<!\d)(?:\d{4}[-.]\d{1,2}[-.]\d{1,2}|\d{1,2}[-.]\d{1,2}[-.]\d{4})(?!\d)")
 
 # Digit counts: E.164 allows up to 15. Without a "+", require 9+ digits; that covers Nepali
-# mobiles (10 digits, 97/98...), landlines with area code (01-4123456 = 9 digits) and
+# mobiles (10 digits, 97/98...), landlines with area code (01-4000000 = 9 digits) and
 # 977 / 00977 prefixes, while short numbers (prices, years, altitudes) stay untouched.
 _MIN_DIGITS_PLUS = 8
 _MIN_DIGITS = 9
