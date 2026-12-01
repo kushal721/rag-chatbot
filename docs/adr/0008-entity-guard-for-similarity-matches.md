@@ -3,7 +3,7 @@
 Date: 2026-11-28 · Status: Accepted · Supplements 0005 and 0007
 
 ## Context
-Direct verified answers (ADR-0005) and question groups (ADR-0007) rely only on embedding similarity. For a trekking business, many questions share a template and differ only in the trek, permit or offer: "How much is the ABC trek?" vs "How much is the EBC trek?". These pairs embed almost identically, often above the 0.92 direct threshold. A direct match skips the LLM and the safety checks, so the bot could confidently give the ABC answer to an EBC question. Grouping would merge both questions, mixing their ask counts and showing the wrong latest answer in the review queue. Raising the thresholds doesn't fix this, because these pairs score as high as genuine paraphrases.
+Direct verified answers (ADR-0005) and question groups (ADR-0007) rely only on embedding similarity. For a trekking business, many questions share a template and differ only in the trek, permit or offer: "How much is the ABC trek?" vs "How much is the EBC trek?". These pairs embed almost identically, often above the direct threshold (measured: up to 0.822, threshold 0.80; `answer-pipeline.md` §2.1). A direct match skips the LLM and the safety checks, so the bot could confidently give the ABC answer to an EBC question. Grouping would merge both questions, mixing their ask counts and showing the wrong latest answer in the review queue. Raising the thresholds doesn't fix this, because these pairs score as high as genuine paraphrases.
 
 ## Decision
 - A pure function (`pipeline/entities.py`) extracts known entities from a question using a configured alias list (`entities` in `app/business.json`) and compares two questions: `same`, `subset` (one side names none) or `conflict`.

@@ -11,6 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - Heading-aware chunking (`app/ingest/chunk.py`): sections by heading (a chunk never spans two), paragraphs packed to ~350 tokens with ~50 tokens of sentence overlap, tables/lists/code blocks never split, heading kept with its first block, heading path per chunk and prepended for embedding, PDF page ranges (#7)
 - Sample documents for Yeti Ridge Treks (13 fictional Markdown files: five treks, permits, packing, altitude safety, current and outdated booking policy, FAQ, about us, prompt-injection test page) with a test enforcing the folder rules: no prices, fees, dates, seat counts or discounts; valid front matter; itinerary lengths match live data (#8)
 - Document ingestion with versioning (`app/ingest/index.py`, `app/repo/documents.py`): parse → chunk → embed → store in one transaction; same slug = next version, previous version `superseded` and its chunks deleted, active verified answers linked to an older version flagged `needs_recheck` (`document_updated`); an upload identical to the active version (same bytes and metadata) is skipped; `scripts/ingest.py <folder> [--test]` (#9)
+- Hybrid retrieval (`app/pipeline/retrieval.py`, `app/repo/retrieval.py`): pgvector cosine and full-text candidates over active, unexpired documents, reciprocal rank fusion (k = 60), top K with `D#` source IDs and best chunk similarity; `scripts/similarity_report.py` and `data/seed/similarity_pairs.yaml` for threshold calibration (#10)
+
+### Changed
+- Similarity thresholds calibrated on `gemini-embedding-001` (`answer-pipeline.md` §2.1): `VERIFIED_DIRECT_THRESHOLD` 0.92 → 0.80, `VERIFIED_CONTEXT_THRESHOLD` 0.80 → 0.65, `GROUP_SIMILARITY_THRESHOLD` 0.90 → 0.75; `RETRIEVAL_MIN_SIMILARITY` stays 0.55 (#10)
 
 ## [0.1.0] - 2026-11-30
 

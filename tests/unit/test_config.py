@@ -44,12 +44,12 @@ def test_defaults_match_docs() -> None:
     assert s.embedding_model == "gemini-embedding-001"
     assert s.embedding_dim == 768
     # docs/answer-pipeline.md section 2
-    assert s.verified_direct_threshold == 0.92
-    assert s.verified_context_threshold == 0.80
+    assert s.verified_direct_threshold == 0.80
+    assert s.verified_context_threshold == 0.65
     assert s.retrieval_min_similarity == 0.55
     assert s.retrieval_top_k == 6
     assert s.retrieval_candidates == 20
-    assert s.group_similarity_threshold == 0.90
+    assert s.group_similarity_threshold == 0.75
     assert s.max_question_chars == 500
     assert s.max_questions_per_session_per_day == 30
     assert s.max_questions_per_ip_per_day == 100
@@ -74,7 +74,7 @@ def test_env_example_loads_with_inline_comments() -> None:
     s = Settings(_env_file=ENV_EXAMPLE)  # type: ignore[call-arg]
     assert s.app_env == "development"
     assert s.llm_provider == "groq"
-    assert s.verified_direct_threshold == 0.92
+    assert s.verified_direct_threshold == 0.80
     assert s.llm_model == ""
     assert s.groq_api_key is None  # empty value -> default, not ""
     assert s.allowed_origins == ["http://localhost:5173"]

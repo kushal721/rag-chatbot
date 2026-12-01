@@ -6,7 +6,7 @@ Date: 2026-11-28 · Status: Accepted
 The owner wants to see which questions are asked most, with the latest answer and confidence for each, to prioritise review. Reports also need history by period, which a "latest only" row can't provide.
 
 ## Decision
-- `question_groups`: one row per question meaning — joined when embedding similarity ≥ 0.90 — with `ask_count`, first/last asked, and **latest** answer, confidence and outcome. Review status and flags live here.
+- `question_groups`: one row per question meaning — joined when embedding similarity ≥ `GROUP_SIMILARITY_THRESHOLD` (0.75 after calibration) — with `ask_count`, first/last asked, and **latest** answer, confidence and outcome. Review status and flags live here.
 - `question_log`: every question, append-only (masked), with full detail; deleted after `LOG_RETENTION_DAYS` while groups keep their counts.
 - Review queue = groups with latest confidence < 100, sorted by `ask_count`.
 

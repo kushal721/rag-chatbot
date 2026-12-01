@@ -29,7 +29,7 @@ CI runs unit + integration tests. The evaluation uses real API keys and runs fro
 
 **Verified answers (`pipeline/verified.py`, ≥ 90 %)**
 - Placeholder parsing/filling incl. format suffix; unknown dataset/field/key → unresolved; "as of" date appended
-- Direct threshold boundary (0.919 vs 0.92); retired/superseded/expired answers ignored
+- Direct threshold boundary (0.799 vs 0.80); retired/superseded/expired answers ignored
 - New version supersedes the old; history intact
 - Context verified answers: placeholders filled before the LLM, each value added as an `L#` source; unresolved → excluded + `needs_recheck`
 - `validate_template`: rejects money, percent, dates, seat counts and current live values ("10 days" when `days:abc` = 10); allows altitudes/distances; unknown placeholder rejected; approve auto-converts exact `live_facts_used` values and reports what's left
@@ -43,8 +43,8 @@ CI runs unit + integration tests. The evaluation uses real API keys and runs fro
 - Splits by headings; never splits a table or list; overlap; heading path stored; page numbers for PDFs
 
 **Grouping and logging**
-- Similarity ≥ 0.90 joins group and increments `ask_count`, updates latest answer/confidence/outcome; < 0.90 creates group
-- Similarity ≥ 0.90 but entity `conflict` or `subset` ("ABC price?" vs "EBC price?") creates a new group; second-nearest group with `same` is joined
+- Similarity ≥ 0.75 joins group and increments `ask_count`, updates latest answer/confidence/outcome; < 0.75 creates group
+- Similarity ≥ 0.75 but entity `conflict` or `subset` ("ABC price?" vs "EBC price?") creates a new group; second-nearest group with `same` is joined
 - Below-100 → `needs_review` unless `out_of_scope`; approved groups stay approved
 - Draft saved even when the fallback is shown; masked text stored
 

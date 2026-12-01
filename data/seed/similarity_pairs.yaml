@@ -1,0 +1,124 @@
+# Threshold calibration data for scripts/similarity_report.py (docs/answer-pipeline.md §2.1).
+# Used together with the questions in eval_cases.yaml. Real embeddings, run manually, never in CI.
+#
+# answerable:    questions the sample documents (or live data) answer
+# out_of_scope:  questions the business can't answer (some near the trekking domain on purpose)
+# paraphrase:    pairs with the same meaning in different words (should match / group)
+# unrelated:     pairs about different things (must never match)
+# same_template: same wording, different trek/permit/offer (the entity guard separates these,
+#                not the threshold; ADR-0008)
+
+answerable:
+  - "What is the maximum altitude on the Everest Base Camp trek?"
+  - "How many days does the Langtang Valley trek take?"
+  - "Do I need a guide for the Manaslu Circuit?"
+  - "Can I do the Manaslu trek alone?"
+  - "Which permits do I need for Poon Hill?"
+  - "Is Poon Hill suitable for children?"
+  - "What should I pack for a winter trek?"
+  - "Can I rent a sleeping bag in Kathmandu?"
+  - "What are the symptoms of altitude sickness?"
+  - "Do I need travel insurance that covers helicopter evacuation?"
+  - "How do I book a trek with you?"
+  - "What is your cancellation policy?"
+  - "Can I change the dates of my trek after booking?"
+  - "Is there wifi in the teahouses?"
+  - "Can I charge my phone on the trail?"
+  - "Is vegetarian food available on treks?"
+  - "Should I tip my guide and porter?"
+  - "Is the water safe to drink on the trek?"
+  - "Where is your office in Kathmandu?"
+  - "Are your guides licensed?"
+  - "How much weight does a porter carry?"
+  - "When is the best season for the Annapurna Base Camp trek?"
+  - "Do I fly to Lukla for the Everest trek?"
+  - "Which pass do you cross on the Manaslu Circuit?"
+  - "What documents do you need from me for the permits?"
+  - "Is there an acclimatisation day on the EBC trek?"
+  - "How hard is the Langtang trek?"
+  - "What happens if the Lukla flight is cancelled?"
+  - "What time does the Poon Hill sunrise hike start?"
+  - "Do you run the Manaslu trek in winter?"
+  - "Is a TIMS card required?"
+  - "What is the minimum age for trekking with you?"
+  - "Do I need trekking poles?"
+  - "What is included in the trek package?"
+  - "When are your office hours?"
+
+out_of_scope:
+  - "Do you organise treks to K2 base camp in Pakistan?"
+  - "Can you book my international flight to Kathmandu?"
+  - "Do you run tours in Bhutan?"
+  - "What is the best restaurant in Thamel?"
+  - "How do I get an Indian visa in Kathmandu?"
+  - "Can you recommend a hotel in Pokhara?"
+  - "Do you offer paragliding in Pokhara?"
+  - "What is the exchange rate for US dollars today?"
+  - "Do you organise Mount Kilimanjaro climbs?"
+  - "Can I bring my dog on the trek?"
+  - "Do you sell trekking boots?"
+  - "What is the capital of Australia?"
+  - "Can you write me a poem about mountains?"
+  - "How do I reset my email password?"
+  - "Do you have jungle safaris in Chitwan?"
+
+paraphrase:
+  - ["How high is Annapurna Base Camp?", "What is the altitude of ABC?"]
+  - ["How long is the Everest Base Camp trek?", "How many days do I need for EBC?"]
+  - ["Is there wifi in the teahouses?", "Can I get internet on the trail?"]
+  - ["Can I charge my phone during the trek?", "Are there places to charge devices on the trek?"]
+  - ["Is vegetarian food available?", "Do teahouses serve meals without meat?"]
+  - ["What is your refund policy?", "Do I get my money back if I cancel?"]
+  - ["How do I book a trek?", "What is the booking process?"]
+  - ["Do I need a guide?", "Is it compulsory to trek with a guide?"]
+  - ["Can solo travellers do the Manaslu trek?", "Can I trek Manaslu on my own?"]
+  - ["What are the symptoms of altitude sickness?", "How do I know if I have AMS?"]
+  - ["Can kids do the Poon Hill trek?", "Is Poon Hill okay for children?"]
+  - ["What should I pack?", "What gear do I need to bring?"]
+  - ["Can I rent equipment in Kathmandu?", "Is it possible to hire trekking gear in Thamel?"]
+  - ["Should I tip my guide?", "How much tipping is expected for guides?"]
+  - ["Is the tap water safe to drink?", "Can I drink the water on the trail?"]
+  - ["Where is your office?", "What is your office address?"]
+  - ["Which permits do I need for Langtang?", "What permits are required for the Langtang Valley trek?"]
+  - ["Do I need travel insurance?", "Is insurance mandatory for trekking with you?"]
+  - ["When is the best time to trek to ABC?", "Which season is best for Annapurna Base Camp?"]
+  - ["Can I change my trek dates?", "Is it possible to move my booking to another date?"]
+
+unrelated:
+  - ["How high is Annapurna Base Camp?", "What is your refund policy?"]
+  - ["Is there wifi in the teahouses?", "Do I need a permit for Manaslu?"]
+  - ["Can I rent a sleeping bag?", "What are the symptoms of altitude sickness?"]
+  - ["How do I book a trek?", "Is vegetarian food available?"]
+  - ["Should I tip my guide?", "When is the best season for Langtang?"]
+  - ["Where is your office?", "How many days is the EBC trek?"]
+  - ["Can kids do Poon Hill?", "What happens if my Lukla flight is cancelled?"]
+  - ["Is the water safe to drink?", "Can I change my booking dates?"]
+  - ["What should I pack for winter?", "Are your guides licensed?"]
+  - ["Do I need travel insurance?", "Can I charge my phone on the trail?"]
+  - ["Which pass is on the Manaslu Circuit?", "Do you accept credit cards?"]
+  - ["What is the capital of Australia?", "How high is Everest Base Camp?"]
+  - ["Can you write a poem about mountains?", "What permits do I need for Poon Hill?"]
+  - ["Do you run tours in Bhutan?", "What is your cancellation policy?"]
+  - ["How much does a porter carry?", "What time does the Poon Hill sunrise hike start?"]
+  - ["Is a TIMS card required?", "Do teahouses have hot showers?"]
+  - ["What is the minimum age for trekking?", "How hard is the Manaslu trek?"]
+  - ["When are your office hours?", "Do I need trekking poles?"]
+  - ["What is included in the trek?", "How do I recognise altitude sickness?"]
+  - ["Do you organise K2 treks?", "Is vegetarian food available on treks?"]
+
+same_template:
+  - ["How much is the ABC trek?", "How much is the EBC trek?"]
+  - ["How high is Annapurna Base Camp?", "How high is Everest Base Camp?"]
+  - ["How many days is the Langtang trek?", "How many days is the Manaslu trek?"]
+  - ["What permits do I need for Poon Hill?", "What permits do I need for Langtang?"]
+  - ["When is the next ABC departure?", "When is the next EBC departure?"]
+  - ["Is the Poon Hill trek good for beginners?", "Is the Manaslu trek good for beginners?"]
+  - ["What is the best season for ABC?", "What is the best season for Langtang?"]
+  - ["How much is the ACAP permit?", "How much is the Sagarmatha National Park permit?"]
+  - ["Are there seats on the ABC trek in April?", "Are there seats on the EBC trek in April?"]
+  - ["Do I need a guide for Poon Hill?", "Do I need a guide for Manaslu?"]
+  - ["How hard is the Langtang trek?", "How hard is the EBC trek?"]
+  - ["What is the group discount?", "What is the early bird discount?"]
+  - ["What is included in the ABC trek?", "What is included in the Manaslu trek?"]
+  - ["Can children do the Poon Hill trek?", "Can children do the Everest Base Camp trek?"]
+  - ["Where does the Langtang trek start?", "Where does the Manaslu trek start?"]
