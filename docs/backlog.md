@@ -106,7 +106,7 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 ### #18 feat: logging and question groups
 `type:feature` `area:pipeline` `priority:must` · FR-8, FR-9, ADR-0007
 - [ ] Background insert into `question_log` (draft always saved, masked text, checks JSON, `public_id`)
-- [ ] Group upsert at 0.90 + entity guard `same`: `ask_count`, latest answer/confidence/outcome, review status rules; tests
+- [ ] Group upsert at `GROUP_SIMILARITY_THRESHOLD` (0.75) + entity guard `same`: `ask_count`, latest answer/confidence/outcome, review status rules; tests
 
 ### #19 feat: feedback endpoint
 `type:feature` `area:pipeline` `priority:must` · FR-12

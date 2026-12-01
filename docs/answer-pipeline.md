@@ -22,18 +22,18 @@ This document defines exactly how a question becomes an answer, a clarification 
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `VERIFIED_DIRECT_THRESHOLD` | 0.92 | Cosine similarity for returning a verified answer directly |
-| `VERIFIED_CONTEXT_THRESHOLD` | 0.80 | Verified answers between this and the direct threshold are given to the LLM as sources |
+| `VERIFIED_DIRECT_THRESHOLD` | 0.80 | Cosine similarity for returning a verified answer directly |
+| `VERIFIED_CONTEXT_THRESHOLD` | 0.65 | Verified answers between this and the direct threshold are given to the LLM as sources |
 | `RETRIEVAL_MIN_SIMILARITY` | 0.55 | If the best chunk is below this and no verified match ≥ context threshold → fallback without calling the LLM |
 | `RETRIEVAL_TOP_K` | 6 | Chunks sent to the LLM after fusion |
 | `RETRIEVAL_CANDIDATES` | 20 | Candidates from each of vector and full-text search |
-| `GROUP_SIMILARITY_THRESHOLD` | 0.90 | Similarity for joining an existing question group |
+| `GROUP_SIMILARITY_THRESHOLD` | 0.75 | Similarity for joining an existing question group |
 | `LLM_MAX_TOOL_ROUNDS` | 3 | Live-data tool calls per question |
 | `MAX_QUESTION_CHARS` | 500 | Longer → 422 |
 | `MAX_QUESTIONS_PER_SESSION_PER_DAY` | 30 | Over → limit message |
 | `MAX_QUESTIONS_PER_IP_PER_DAY` | 100 | Per client (hashed IP) across all sessions; over → limit message (§10) |
 
-**The similarity defaults are provisional.** They were picked before measuring `gemini-embedding-001`, which can score unrelated text well above 0.5. Calibrate them on the real corpus in #10 (§2.1) and record the measured values before v0.3. Calibration changes a threshold's **value**, never its **meaning**.
+**The similarity defaults are calibrated** on `gemini-embedding-001` (768 dimensions) and the sample documents (§2.1, measured 2026-12-01; the provisional values were 0.92 / 0.80 / 0.90). This model scores unrelated text well above 0.5, so the numbers look low. Calibration changes a threshold's **value**, never its **meaning**.
 
 ### 2.1 Threshold calibration
 
@@ -47,11 +47,22 @@ Run after the sample documents are ingested (#10), and again after any change to
 
 | Measurement (cosine) | min | p5 | median | max | Measured on |
 |---|---|---|---|---|---|
-| Best chunk, answerable questions | — | — | — | — | — |
-| Best chunk, out-of-scope questions | — | — | — | — | — |
-| Paraphrase pairs | — | — | — | — | — |
-| Unrelated pairs | — | — | — | — | — |
-| Same-template, different-entity pairs | — | — | — | — | — |
+| Best chunk, answerable questions | 0.604 | 0.675 | 0.750 | 0.802 | 2026-12-01, n=40 |
+| Best chunk, out-of-scope questions | 0.489 | 0.501 | 0.625 | 0.671 | 2026-12-01, n=15 |
+| Paraphrase pairs | 0.686 | 0.703 | 0.778 | 0.956 | 2026-12-01, n=20 |
+| Unrelated pairs | 0.387 | 0.398 | 0.503 | 0.691 | 2026-12-01, n=20 |
+| Same-template, different-entity pairs | 0.614 | 0.636 | 0.755 | 0.822 | 2026-12-01, n=15 |
+
+Measured with `gemini-embedding-001`, 768 dimensions, `RETRIEVAL_QUERY` task type for questions, 13 sample documents in 98 chunks. Questions and pairs: `data/seed/eval_cases.yaml` and `data/seed/similarity_pairs.yaml`.
+
+How the defaults follow from the table:
+
+- `RETRIEVAL_MIN_SIMILARITY` **0.55** (unchanged): about 0.05 below the lowest answerable question (0.604, "When are your office hours?"). Most out-of-scope questions still score above it (median 0.625, all near-domain questions land on the FAQ). That is expected: this threshold only saves quota, and the LLM plus safety checks decide.
+- `VERIFIED_DIRECT_THRESHOLD` **0.80**: a direct match skips the LLM, so it sits well above every unrelated pair (max 0.691, "Do you organise K2 treks?" vs "Is vegetarian food available on treks?"). Paraphrases between 0.65 and 0.80 still reach the LLM as `V#` sources.
+- `VERIFIED_CONTEXT_THRESHOLD` **0.65**: below the lowest paraphrase (0.686) and above all unrelated pairs except the one outlier. A wrong context source costs little: the LLM and the checks still gate the answer.
+- `GROUP_SIMILARITY_THRESHOLD` **0.75**: a wrong merge hides a question in the review queue, a missed merge only splits its ask count, so this stays clear of unrelated pairs (+0.06) and groups about half the paraphrases.
+- Same-template pairs reach 0.822, above the direct and group thresholds, as predicted. The entity guard (§9) separates them.
+- Re-run after #28 expands the evaluation set; 20 pairs per kind is a small sample.
 
 ## 3. Steps in detail
 
@@ -70,6 +81,9 @@ Normalise (trim, collapse whitespace; keep original casing for the LLM) and embe
 
 ### Step 3 — Retrieve
 - **Documents:** vector search (pgvector, cosine) and full-text search (`tsvector`, `websearch_to_tsquery`), each `RETRIEVAL_CANDIDATES`, over chunks of documents that are `active` and not past `valid_until`. Merge with **reciprocal rank fusion** (k = 60) → top `RETRIEVAL_TOP_K`.
+  - "Not past `valid_until`" means `valid_until` is empty or on/after today's date in `BUSINESS_TIMEZONE`.
+  - Full-text search ORs the terms `websearch_to_tsquery` produces (a question rarely contains every word of its answer) and ranks by `ts_rank_cd`, so chunks matching more terms come first.
+  - Ties in the fused score go to the higher cosine similarity. Every candidate carries its cosine similarity, and the best one across both searches is the "best chunk similarity" below.
 - **Verified answers** with similarity ≥ `VERIFIED_CONTEXT_THRESHOLD` that weren't returned directly, and whose entity-guard result is `same` or `subset` (§9) → up to 3, marked as source type `verified`. This includes strong matches the guard downgraded; `conflict` matches are never used.
 - **Placeholders in these verified answers are filled before the LLM sees them**, using the same pure function as §6. The `V#` text shows the rendered values, never raw `{…}` syntax. Each filled value is also added as its own `L#` source (dataset, key, field, value, `updated_at`), so the LLM can cite it and SC-3 accepts it as live data from this request. If any placeholder in a verified answer can't be resolved, that answer is left out of the context and flagged `needs_recheck` (reason `missing_live_field`).
 - **Nothing relevant** (best chunk similarity < `RETRIEVAL_MIN_SIMILARITY` and no verified source) → skip the LLM: outcome `fallback`, `llm_confidence = null`, `fallback_reason = "no_relevant_context"`. This saves free-tier quota.

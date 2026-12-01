@@ -13,7 +13,7 @@ import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app.embeddings import EmbeddingTask
 from app.repo import Repos
@@ -24,6 +24,7 @@ from app.repo.documents import (
     NewDocument,
     StoredVersion,
 )
+from app.repo.retrieval import ChunkHit
 from app.repo.settings import Json
 
 KATHMANDU = timezone(timedelta(hours=5, minutes=45))
@@ -177,8 +178,101 @@ class FakeDocumentsRepo:
         return len(self.chunks.get(document_id, []))
 
 
+_STOP_WORDS = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "can",
+        "do",
+        "does",
+        "for",
+        "from",
+        "how",
+        "i",
+        "in",
+        "is",
+        "it",
+        "my",
+        "of",
+        "on",
+        "or",
+        "the",
+        "to",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "will",
+        "with",
+        "you",
+        "your",
+    ]
+)
+
+
+def _terms(text: str) -> set[str]:
+    return {t for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in _STOP_WORDS}
+
+
+class FakeRetrievalRepo:
+    """Searches the chunks stored in a FakeDocumentsRepo.
+
+    Full-text search is a simple any-term match (no stemming), ranked by matching terms.
+    """
+
+    def __init__(self, documents: FakeDocumentsRepo) -> None:
+        self._documents = documents
+
+    def _hits(self, embedding: Sequence[float], today: date) -> list[tuple[ChunkHit, str]]:
+        hits = []
+        for doc_id, chunks in self._documents.chunks.items():
+            doc = self._documents.documents[doc_id]
+            if doc.status != "active" or (doc.valid_until is not None and doc.valid_until < today):
+                continue
+            for i, c in enumerate(chunks):
+                hit = ChunkHit(
+                    chunk_id=hash((doc_id, i)) & 0x7FFFFFFF,
+                    document_id=doc_id,
+                    slug=doc.slug,
+                    title=doc.title,
+                    chunk_index=c.index,
+                    heading_path=c.heading_path,
+                    text=c.text,
+                    page_from=c.page_from,
+                    page_to=c.page_to,
+                    similarity=cosine(embedding, c.embedding),
+                )
+                hits.append((hit, f"{c.heading_path or ''} {c.text}"))
+        return hits
+
+    async def vector_search(
+        self, embedding: Sequence[float], *, today: date, limit: int
+    ) -> list[ChunkHit]:
+        hits = [h for h, _ in self._hits(embedding, today)]
+        return sorted(hits, key=lambda h: (-h.similarity, h.chunk_id))[:limit]
+
+    async def text_search(
+        self, query: str, embedding: Sequence[float], *, today: date, limit: int
+    ) -> list[ChunkHit]:
+        wanted = _terms(query)
+        scored = [(len(wanted & _terms(text)), hit) for hit, text in self._hits(embedding, today)]
+        matching = [(n, h) for n, h in scored if n > 0]
+        return [h for _, h in sorted(matching, key=lambda x: (-x[0], x[1].chunk_id))][:limit]
+
+
 @dataclass(frozen=True)
 class FakeRepo(Repos):
     settings: FakeSettingsRepo = field(default_factory=FakeSettingsRepo)
     question_log: FakeQuestionLogRepo = field(default_factory=FakeQuestionLogRepo)
     documents: FakeDocumentsRepo = field(default_factory=FakeDocumentsRepo)
+    retrieval: FakeRetrievalRepo = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "retrieval", FakeRetrievalRepo(self.documents))

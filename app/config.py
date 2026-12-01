@@ -48,12 +48,12 @@ class Settings(BaseSettings):
     embedding_dim: PositiveInt = 768
 
     # --- Answer pipeline thresholds (docs/answer-pipeline.md section 2) ---
-    verified_direct_threshold: Similarity = 0.92
-    verified_context_threshold: Similarity = 0.80
+    verified_direct_threshold: Similarity = 0.80
+    verified_context_threshold: Similarity = 0.65
     retrieval_min_similarity: Similarity = 0.55
     retrieval_top_k: PositiveInt = 6
     retrieval_candidates: PositiveInt = 20
-    group_similarity_threshold: Similarity = 0.90
+    group_similarity_threshold: Similarity = 0.75
     max_question_chars: PositiveInt = 500
     max_questions_per_session_per_day: PositiveInt = 30
     max_questions_per_ip_per_day: PositiveInt = 100
