@@ -46,6 +46,7 @@ One FastAPI backend, one Postgres database (with pgvector and full-text search),
 - Split by headings first; then by paragraphs up to ~350 tokens with ~50 tokens overlap.
 - **Never split** a table, a list, or a heading from its first paragraph. Each chunk stores `heading_path` (e.g. "Annapurna Base Camp › Itinerary") and is embedded with that path prepended.
 - Re-uploading a document with the same `slug` creates a new version: old chunks are deleted, old document row → `superseded`, linked verified answers → `needs_recheck` (reason `document_updated`).
+- All of that happens in one transaction (`repo/documents.py`); concurrent uploads of the same slug are serialised. An upload identical to the active version (same file bytes, title, `effective_date` and `valid_until`) is skipped, so re-running ingestion costs no embedding calls and flags nothing.
 
 ## 3. Data model
 

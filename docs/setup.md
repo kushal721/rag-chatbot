@@ -29,7 +29,7 @@ cp .env.example .env
 ## 4. Load demo data
 
 ```bash
-python scripts/ingest.py data/sample-docs          # parse, chunk, embed, store documents
+python scripts/ingest.py data/sample-docs          # parse, chunk, embed, store documents (--test: TEST_DATABASE_URL)
 python scripts/seed_live_data.py data/seed         # create live data sets + rows from CSVs
 python scripts/seed_eval.py data/seed/eval_cases.yaml
 ```
