@@ -15,7 +15,8 @@ cp .env.example .env
 ## 2. AI keys
 
 - **Gemini** (embeddings, and optional LLM): aistudio.google.com → *Get API key* → `GEMINI_API_KEY`. Embedding model `gemini-embedding-001` with output dimension `EMBEDDING_DIM=768`. Check it works with `python scripts/check_embeddings.py`: it prints the dimension and the similarity of a paraphrase vs an unrelated question.
-- **Groq** (default LLM): console.groq.com → *API Keys* → `GROQ_API_KEY`; choose a model that supports JSON output and tool calling → `LLM_MODEL`.
+- **Groq** (default LLM): console.groq.com → *API Keys* → `GROQ_API_KEY`; choose a model that supports JSON output and tool calling → `LLM_MODEL` (tested: `qwen/qwen3.8-27b`; `openai/gpt-oss-120b` fails tool requests on Groq).
+- **Fallback LLM** (optional, recommended): `LLM_FALLBACK_PROVIDER=gemini` and `LLM_FALLBACK_MODEL` (e.g. `gemini-3.8-flash`). If the main provider fails, the same request goes to the fallback (ADR-0009). Check both with `python scripts/check_llm.py`: a JSON answer and a tool-call round trip per provider.
 - Free tiers are rate-limited and change over time; over the limit returns HTTP 429, not a bill. Free-tier data may be used by providers — demo data must be fictional.
 
 ## 3. Supabase (Postgres + pgvector)

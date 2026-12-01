@@ -1,8 +1,7 @@
 """Test doubles (docs/testing.md section 1).
 
 `FakeRepo` is an in-memory implementation of every repo protocol; each area is added
-alongside its Postgres implementation. FakeLLM and FakeSheets arrive with the modules they
-stand in for.
+alongside its Postgres implementation. FakeSheets arrives with the module it stands in for.
 """
 
 import copy
@@ -16,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 from app.embeddings import EmbeddingTask
+from app.llm import LLMError, LLMResponse, Message, Tool
 from app.repo import Repos
 from app.repo.documents import (
     RECHECK_DOCUMENT_UPDATED,
@@ -70,6 +70,29 @@ class FakeEmbedder:
             values[index] += 1.0 if digest[4] & 1 else -1.0
         norm = math.sqrt(sum(v * v for v in values))
         return [v / norm for v in values]
+
+
+class FakeLLM:
+    """Returns scripted replies in order: a string (answer content), an LLMResponse (e.g. with
+    tool calls) or an LLMError to raise. Records every call."""
+
+    def __init__(self, *replies: str | LLMResponse | LLMError, model: str = "fake:fake") -> None:
+        self.replies = list(replies)
+        self.model = model
+        self.calls: list[tuple[list[Message], list[Tool], bool]] = []
+
+    async def chat(
+        self, messages: Sequence[Message], tools: Sequence[Tool] = (), *, json: bool = True
+    ) -> LLMResponse:
+        self.calls.append((list(messages), list(tools), json))
+        if not self.replies:
+            raise AssertionError("FakeLLM has no scripted reply left")
+        reply = self.replies.pop(0)
+        if isinstance(reply, LLMError):
+            raise reply
+        if isinstance(reply, str):
+            return LLMResponse(content=reply, model=self.model)
+        return reply
 
 
 def cosine(a: Sequence[float], b: Sequence[float]) -> float:

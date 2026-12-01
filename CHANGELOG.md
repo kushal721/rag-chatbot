@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Added
+- LLM client (`app/llm.py`): `chat(messages, tools, json=True)` for Groq (OpenAI-compatible) and Gemini with provider-neutral messages and tool calls, JSON mode (dropped on Groq when tools are present, which Groq rejects), Gemini thought signatures kept for tool round trips, per-request timeout (`LLM_TIMEOUT_SECONDS`), one retry after 2 s on 429/5xx/timeout/network errors, typed errors; `FakeLLM`; `scripts/check_llm.py` real-API smoke check (#11)
+- Automatic LLM fallback (ADR-0009): optional `LLM_FALLBACK_PROVIDER` / `LLM_FALLBACK_MODEL`; when the primary fails, the same call goes to the fallback; `LLMResponse.model` records which provider answered (#11)
+
 ## [0.2.0] - 2026-12-01
 
 Milestone **v0.2 Knowledge**: documents are parsed, chunked, embedded and stored with versioning, and hybrid retrieval finds the right passages. Similarity thresholds are calibrated on real embeddings. No chat answers yet; the answer engine arrives in v0.3.

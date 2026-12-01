@@ -105,6 +105,9 @@ def test_reads_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
         {"MAX_QUESTIONS_PER_IP_PER_DAY": "-1"},
         {"EMBEDDING_DIM": "0"},
         {"LLM_TEMPERATURE": "3"},
+        {"LLM_FALLBACK_PROVIDER": "groq"},  # same as LLM_PROVIDER
+        {"LLM_FALLBACK_PROVIDER": "openai"},
+        {"LLM_TIMEOUT_SECONDS": "0"},
     ],
 )
 def test_rejects_invalid_values(env: dict[str, str]) -> None:
@@ -142,4 +145,24 @@ def test_production_complete_config_passes() -> None:
 def test_production_gemini_provider_does_not_need_groq_key() -> None:
     env = {k: v for k, v in PRODUCTION_SECRETS.items() if k != "GROQ_API_KEY"}
     s = make(APP_ENV="production", LLM_PROVIDER="gemini", **env)
+    assert s.missing_production_settings() == []
+
+
+def test_fallback_defaults_off() -> None:
+    s = make()
+    assert s.llm_fallback_provider is None
+    assert s.llm_fallback_model == ""
+    assert s.llm_timeout_seconds == 30.0
+
+
+def test_production_fallback_needs_its_model_and_key() -> None:
+    env = {k: v for k, v in PRODUCTION_SECRETS.items() if k != "GROQ_API_KEY"}
+    s = make(APP_ENV="production", LLM_PROVIDER="gemini", LLM_FALLBACK_PROVIDER="groq", **env)
+    assert set(s.missing_production_settings()) == {"GROQ_API_KEY", "LLM_FALLBACK_MODEL"}
+    s = make(
+        APP_ENV="production",
+        LLM_FALLBACK_PROVIDER="gemini",
+        LLM_FALLBACK_MODEL="gemini-x",
+        **PRODUCTION_SECRETS,
+    )
     assert s.missing_production_settings() == []
