@@ -12,6 +12,7 @@ One short file per significant decision. Never rewrite an accepted decision; add
 | [0006](0006-live-data-table-with-optional-sheet.md) | Live data in DB; admin table first; optional one-way sheet sync | Accepted |
 | [0007](0007-question-groups-and-raw-log.md) | Question groups with ask count + append-only raw log | Accepted |
 | [0008](0008-entity-guard-for-similarity-matches.md) | Entity guard on verified-answer matches and question grouping | Accepted |
+| [0009](0009-automatic-llm-fallback.md) | Automatic fallback to a second LLM provider (extends 0002) | Accepted |
 
 Plain parameterised SQL with psycopg (no ORM) is a project convention stated in `AGENTS.md`.
 

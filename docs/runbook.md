@@ -5,7 +5,7 @@ When something breaks. Start with Render logs (each question logs outcome, laten
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | Chat slow on first message | Render free instance waking up | Wait ~1 min; open `/health` before demos |
-| Every answer is a fallback | Embeddings/LLM key invalid or quota hit; documents not ingested; thresholds too strict | Check logs for `error`/`no_relevant_context`; check provider console; re-run `scripts/ingest.py`; compare with last evaluation |
+| Every answer is a fallback | Embeddings/LLM key invalid or quota hit; documents not ingested; thresholds too strict | Check logs for `error`/`no_relevant_context`; check provider console and run `scripts/check_llm.py` (both providers); re-run `scripts/ingest.py`; compare with last evaluation |
 | `no_relevant_context` for questions that are in the docs | Document expired (`valid_until`), retired, or chunking split the answer | Admin → Documents; re-upload with correct dates; check chunk preview |
 | Answers stopped mentioning prices | Live data set empty, renamed field, or SC-3 blocking | Admin → Live data; check placeholders flagged `missing_live_field` |
 | Price in answers is old | Sheet sync failing (last good data kept) | Admin → Live data → sync log; re-share sheet with the service account; "Sync now" |

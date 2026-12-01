@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     llm_model: str = ""
     llm_temperature: Annotated[float, Field(ge=0.0, le=2.0)] = 0.1
     llm_max_tool_rounds: Annotated[int, Field(ge=0)] = 3
+    llm_timeout_seconds: Annotated[float, Field(gt=0, le=120)] = 30.0
+    # Optional second provider, used when the first fails (ADR-0009). Empty = no fallback.
+    llm_fallback_provider: Literal["groq", "gemini"] | None = None
+    llm_fallback_model: str = ""
     groq_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
 
@@ -101,6 +105,8 @@ class Settings(BaseSettings):
             raise ValueError("VERIFIED_CONTEXT_THRESHOLD must not exceed VERIFIED_DIRECT_THRESHOLD")
         if self.retrieval_top_k > self.retrieval_candidates:
             raise ValueError("RETRIEVAL_TOP_K must not exceed RETRIEVAL_CANDIDATES")
+        if self.llm_fallback_provider == self.llm_provider:
+            raise ValueError("LLM_FALLBACK_PROVIDER must differ from LLM_PROVIDER (or be empty)")
         return self
 
     def missing_production_settings(self) -> list[str]:
@@ -120,8 +126,10 @@ class Settings(BaseSettings):
             "CRON_SECRET": self.cron_secret,
             "CLIENT_HASH_SECRET": self.client_hash_secret,
         }
-        if self.llm_provider == "groq":
+        if "groq" in (self.llm_provider, self.llm_fallback_provider):
             required["GROQ_API_KEY"] = self.groq_api_key
+        if self.llm_fallback_provider is not None:
+            required["LLM_FALLBACK_MODEL"] = self.llm_fallback_model or None
         return [name for name, value in required.items() if value is None]
 
 
