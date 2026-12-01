@@ -6,15 +6,24 @@ stand in for.
 """
 
 import copy
+import dataclasses
 import hashlib
 import math
 import re
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from app.embeddings import EmbeddingTask
 from app.repo import Repos
+from app.repo.documents import (
+    RECHECK_DOCUMENT_UPDATED,
+    DocumentRecord,
+    NewChunk,
+    NewDocument,
+    StoredVersion,
+)
 from app.repo.settings import Json
 
 KATHMANDU = timezone(timedelta(hours=5, minutes=45))
@@ -108,7 +117,68 @@ class FakeQuestionLogRepo:
         )
 
 
+@dataclass
+class FakeVerifiedAnswer:
+    """Just the columns document versioning touches; the full repo arrives with #14."""
+
+    related_document_ids: list[uuid.UUID]
+    status: str = "active"
+    needs_recheck: bool = False
+    recheck_reason: str | None = None
+    id: uuid.UUID = field(default_factory=uuid.uuid4)
+
+
+class FakeDocumentsRepo:
+    def __init__(self) -> None:
+        self.documents: dict[uuid.UUID, DocumentRecord] = {}
+        self.chunks: dict[uuid.UUID, list[NewChunk]] = {}
+        self.verified_answers: list[FakeVerifiedAnswer] = []
+
+    async def get_active(self, slug: str) -> DocumentRecord | None:
+        return next(
+            (d for d in self.documents.values() if d.slug == slug and d.status == "active"),
+            None,
+        )
+
+    async def store_version(
+        self, document: NewDocument, chunks: Sequence[NewChunk]
+    ) -> StoredVersion:
+        older = [d for d in self.documents.values() if d.slug == document.slug]
+        old = await self.get_active(document.slug)
+        if old is not None:
+            self.documents[old.id] = dataclasses.replace(old, status="superseded")
+        record = DocumentRecord(
+            id=uuid.uuid4(),
+            slug=document.slug,
+            title=document.title,
+            filename=document.filename,
+            version=max((d.version for d in older), default=0) + 1,
+            status="active",
+            effective_date=document.effective_date,
+            valid_until=document.valid_until,
+            content_hash=document.content_hash,
+        )
+        for d in older:
+            self.chunks.pop(d.id, None)
+        self.documents[record.id] = record
+        self.chunks[record.id] = list(chunks)
+        older_ids = {d.id for d in older}
+        rechecked = 0
+        for answer in self.verified_answers:
+            if answer.status == "active" and older_ids & set(answer.related_document_ids):
+                answer.needs_recheck = True
+                answer.recheck_reason = RECHECK_DOCUMENT_UPDATED
+                rechecked += 1
+        return StoredVersion(
+            record, superseded_id=None if old is None else old.id, rechecked=rechecked
+        )
+
+    async def count_chunks(self, document_id: uuid.UUID) -> int:
+        return len(self.chunks.get(document_id, []))
+
+
 @dataclass(frozen=True)
 class FakeRepo(Repos):
     settings: FakeSettingsRepo = field(default_factory=FakeSettingsRepo)
     question_log: FakeQuestionLogRepo = field(default_factory=FakeQuestionLogRepo)
+    documents: FakeDocumentsRepo = field(default_factory=FakeDocumentsRepo)
