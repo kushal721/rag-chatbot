@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
+Milestone **v0.2 Knowledge**: documents are parsed, chunked, embedded and stored with versioning, and hybrid retrieval finds the right passages. Similarity thresholds are calibrated on real embeddings. No chat answers yet; the answer engine arrives in v0.3.
+
 ### Added
 - Embeddings client (`app/embeddings.py`): Gemini `gemini-embedding-001` via `batchEmbedContents`, query/document task types, `EMBEDDING_DIM` output, L2-normalised vectors, batching, retries on 429/5xx/network errors honouring `Retry-After` or Google `retryDelay` with capped exponential backoff; `FakeEmbedder`; `scripts/check_embeddings.py` real-API smoke check (#5)
 - Document parsing (`app/ingest/parse.py`): PDF text per page (encrypted, corrupted and scanned PDFs rejected with a reason), Markdown with validated front matter (`slug`, `title`, `effective_date`, `valid_until`), plain text; size limit, allowed types, content must match extension, UTF-8 only (#6)
@@ -39,5 +43,6 @@ Milestone **v0.1 Foundation**: project skeleton, settings, database schema, busi
 - Ruff enforces no `print()` (`T20`); CI `web` job detects `web/` in a step (job-level `hashFiles` is not supported) (#1)
 - GitHub Actions updated to v7: `checkout`, `setup-python`, `setup-node`, `upload-artifact` (#36–#39)
 
-[Unreleased]: https://github.com/kushal721/rag-chatbot/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/kushal721/rag-chatbot/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/kushal721/rag-chatbot/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kushal721/rag-chatbot/releases/tag/v0.1.0

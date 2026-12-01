@@ -1,6 +1,6 @@
 [project]
 name = "rag-chatbot"
-version = "0.1.0"
+version = "0.2.0"
 description = "RAG chatbot that answers only at full confidence, with review queue and accuracy reports"
 requires-python = ">=3.12"
 license = { text = "MIT" }

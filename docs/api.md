@@ -5,7 +5,7 @@ Base URL: `https://<service>.onrender.com`. JSON unless noted. Public endpoints 
 ## Public
 
 ### `GET /health`
-`200 {"status":"ok","version":"0.1.0"}`
+`200 {"status":"ok","version":"0.2.0"}`
 
 ### `GET /suggestions`
 Starter questions for the chat UI (top approved groups / configured list).
