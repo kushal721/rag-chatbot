@@ -124,7 +124,14 @@ Each check is a pure function returning `CheckResult(passed: bool, cap: int | No
 | **SC-3 Live data** | Every price, fee, date, seat count or discount in `answer` matches a value from a live-data tool result (`L#`) or filled placeholder in **this** request. Also fails if the question asks for a live value (detected by `live_field_triggers`, see below) but this request used no live data: no live tool call and no filled placeholder | 70 |
 | **SC-4 Feedback** | After the fact: a 👎 on a shown answer puts its group in the review queue (status `needs_review`, flag `thumbs_down`) regardless of confidence | — |
 
-Clarifying questions are checked by SC-2 too (they must not introduce facts).
+Clarifying questions are checked by SC-2 too (they must not introduce facts). A clarifying question usually cites nothing, so it is checked against every source in the request ("SC-2 clarification").
+
+**How the checks read text** (`pipeline/safety.py`; the same helpers back `validate_template`, §6):
+- Numbers compare by value, outside dates and source IDs: "4,130 m" = "4130m", "10 days" = "10-day", "1,450.00" = "1450". Number words ("ten") are not checked.
+- Money is a number next to a currency symbol or code before or after it: `$`, `US$`, `€`, `£`, `₹`, `USD`, `NPR`, `NRs`, `Rs`, `INR`, `EUR`, `GBP`, "dollars", "rupees".
+- Dates: `2027-03-06`, `06/03/2027` (DD/MM/YYYY), "6 March 2027", "6th of March", "March 6, 2027", "Mar 6". They match on month and day, and on year when both sides give one. "may" counts as a month only when written "May".
+- SC-3 live kinds: money, percentages, seat counts ("6 seats", "2 open spots", "3 spaces"; not "places", which is too common), and dates. Each must equal a value from an `L#` source in this request. A live row's update date counts, so "(as of 5 January 2027)" passes.
+- "No live data used" means no live-data tool round and no filled placeholder.
 
 **Detecting live-value questions (SC-3).** `live_field_triggers` in `app/business.json` is a list of phrases, matched case-insensitively on whole words or whole phrases (regex word boundaries; currency symbols match anywhere). A trigger must clearly ask for a live value ("seats left", "how much is", "price"). Generic words that also show up in ordinary questions are not allowed: "available", "date", "offer", "rate", or "how much" on its own. Otherwise "Is wifi available on the trek?" or "Do you offer vegetarian food?" would fail SC-3 and fall back. Every change to the trigger list ships with unit tests for a true positive and a false positive, and the `phrasing` eval category includes questions like these that must still be answered.
 
