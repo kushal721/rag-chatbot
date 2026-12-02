@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     retrieval_top_k: PositiveInt = 6
     retrieval_candidates: PositiveInt = 20
     group_similarity_threshold: Similarity = 0.75
+    related_min_similarity: Similarity = 0.60
     max_question_chars: PositiveInt = 500
     max_questions_per_session_per_day: PositiveInt = 30
     max_questions_per_ip_per_day: PositiveInt = 100

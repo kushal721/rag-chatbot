@@ -12,7 +12,7 @@ import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 from app.embeddings import EmbeddingTask
 from app.llm import LLMError, LLMResponse, Message, Tool
@@ -453,6 +453,29 @@ class FakeVerifiedAnswersRepo:
 
 
 @dataclass(frozen=True)
+class FakeQuestionGroup:
+    canonical_question: str
+    ask_count: int = 1
+    review_status: str = "needs_review"
+    last_asked: datetime = datetime(2027, 1, 9, 4, 15, tzinfo=UTC)
+    id: uuid.UUID = field(default_factory=uuid.uuid4)
+
+
+class FakeQuestionGroupsRepo:
+    def __init__(self) -> None:
+        self.groups: list[FakeQuestionGroup] = []
+
+    def add(self, group: FakeQuestionGroup) -> None:
+        """Test helper until the group upsert arrives in #18."""
+        self.groups.append(group)
+
+    async def top_approved_questions(self, *, limit: int) -> list[str]:
+        approved = [g for g in self.groups if g.review_status == "approved"]
+        approved.sort(key=lambda g: (-g.ask_count, -g.last_asked.timestamp(), str(g.id)))
+        return [g.canonical_question for g in approved[:limit]]
+
+
+@dataclass(frozen=True)
 class FakeRepo(Repos):
     settings: FakeSettingsRepo = field(default_factory=FakeSettingsRepo)
     question_log: FakeQuestionLogRepo = field(default_factory=FakeQuestionLogRepo)
@@ -460,6 +483,7 @@ class FakeRepo(Repos):
     retrieval: FakeRetrievalRepo = field(init=False)
     live_data: FakeLiveDataRepo = field(default_factory=FakeLiveDataRepo)
     verified: FakeVerifiedAnswersRepo = field(default_factory=FakeVerifiedAnswersRepo)
+    question_groups: FakeQuestionGroupsRepo = field(default_factory=FakeQuestionGroupsRepo)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "retrieval", FakeRetrievalRepo(self.documents))

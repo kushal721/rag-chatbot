@@ -28,6 +28,7 @@ This document defines exactly how a question becomes an answer, a clarification 
 | `RETRIEVAL_TOP_K` | 6 | Chunks sent to the LLM after fusion |
 | `RETRIEVAL_CANDIDATES` | 20 | Candidates from each of vector and full-text search |
 | `GROUP_SIMILARITY_THRESHOLD` | 0.75 | Similarity for joining an existing question group |
+| `RELATED_MIN_SIMILARITY` | 0.60 | Verified answers at or above this are offered as related questions in the fallback (§5) |
 | `LLM_MAX_TOOL_ROUNDS` | 3 | Live-data tool calls per question |
 | `MAX_QUESTION_CHARS` | 500 | Longer → 422 |
 | `MAX_QUESTIONS_PER_SESSION_PER_DAY` | 30 | Over → limit message |
@@ -174,9 +175,10 @@ Configured per business in `app/business.json` (`fallback` section). Structure:
 
 > "Sorry, I couldn't find a reliable answer to that in our information. {related}{contact}"
 
-- `{related}`: up to 3 questions the bot *can* answer — nearest active verified answers with similarity ≥ 0.60, else the most-asked approved groups.
+- `{related}`: up to 3 questions the bot *can* answer — nearest active verified answers with similarity ≥ `RELATED_MIN_SIMILARITY` (0.60), else the most-asked approved groups.
 - `{contact}`: e.g. "You can reach our team on WhatsApp at +977 98XXXXXXXX or email info@example.com."
 - Limit message (rate limit) and error message are separate templates.
+- In the API reply, `message` is the apology, then the contact line, then `related_intro` when there are related questions; the questions themselves go in `related_questions` so the chat UI can show them as buttons right after the text. The question just asked, duplicates (ignoring case, spacing and punctuation) and verified answers whose placeholders can't be filled are never suggested. If the lookup fails, the fallback is shown without related questions.
 
 ## 6. Placeholders in verified answers
 
