@@ -110,6 +110,13 @@ class LLMResponseError(LLMError):
     """The provider answered, but not with usable content (shape, blocked, empty)."""
 
 
+class LLMBadGenerationError(LLMResponseError):
+    """The provider rejected the model's own output (Groq `tool_use_failed`: the model called
+    a tool that wasn't offered, or garbled its name). A second try usually succeeds."""
+
+    retryable = True
+
+
 def _error_detail(response: httpx.Response) -> str:
     try:
         error = response.json().get("error", {})
@@ -119,9 +126,19 @@ def _error_detail(response: httpx.Response) -> str:
     return f"HTTP {response.status_code}" + (f": {detail[:200]}" if detail else "")
 
 
+def _error_code(response: httpx.Response) -> str:
+    try:
+        error = response.json().get("error", {})
+        return str(error.get("code", "")) if isinstance(error, dict) else ""
+    except (ValueError, AttributeError):
+        return ""
+
+
 def _http_error(provider: str, response: httpx.Response) -> LLMError:
     detail = _error_detail(response)
     status = response.status_code
+    if status == 400 and _error_code(response) == "tool_use_failed":
+        return LLMBadGenerationError(provider, detail)
     if status == 429:
         return LLMRateLimitError(provider, detail)
     if status >= 500:
@@ -279,11 +296,34 @@ def _openai_message(m: Message) -> dict[str, Any]:
 # --- Gemini ---------------------------------------------------------------------------------
 
 
+def _gemini_schema(schema: Any) -> Any:
+    """Standard JSON Schema → Gemini's OpenAPI subset: a type list with "null" becomes
+    `nullable: true`, and `additionalProperties` (which Gemini rejects) is dropped."""
+    if isinstance(schema, list):
+        return [_gemini_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key == "additionalProperties":
+            continue
+        if key == "type" and isinstance(value, list):
+            types = [t for t in value if t != "null"]
+            out["type"] = types[0] if len(types) == 1 else types
+            if len(types) < len(value):
+                out["nullable"] = True
+        elif key in ("properties",):
+            out[key] = {name: _gemini_schema(sub) for name, sub in value.items()}
+        else:
+            out[key] = _gemini_schema(value)
+    return out
+
+
 def _gemini_function(tool: Tool) -> dict[str, Any]:
     declaration: dict[str, Any] = {"name": tool.name, "description": tool.description}
     # Gemini rejects an OBJECT schema without properties; a tool without arguments has none.
     if tool.parameters.get("properties"):
-        declaration["parameters"] = tool.parameters
+        declaration["parameters"] = _gemini_schema(tool.parameters)
     return declaration
 
 

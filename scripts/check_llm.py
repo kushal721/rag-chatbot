@@ -3,7 +3,9 @@
 Usage: python scripts/check_llm.py
 
 For the primary provider and, if set, the fallback provider: asks for a JSON answer, then
-makes one tool call round trip. Prints what each returned. Never run in CI.
+makes one tool call round trip with the `answer` tool offered too, as the answer pipeline does
+(the final reply may come as text or as an `answer` call). Prints what each returned. Never
+run in CI.
 """
 
 import asyncio
@@ -18,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run as a plain s
 
 from app.config import Settings
 from app.llm import LLM, FallbackLLM, LLMError, Message, Tool, create_llm
+from app.pipeline.generate import ANSWER_TOOL, ANSWER_TOOL_DEFINITION, final_reply
 
 SYSTEM = (
     'Reply ONLY with a JSON object {"answer": string, "confidence": integer 0-100}. '
@@ -40,9 +43,10 @@ async def check(name: str, llm: LLM) -> bool:
         print(f"{name}: JSON answer OK in {time.monotonic() - start:.1f} s ({plain.model})")
 
         question = [Message("system", SYSTEM), Message("user", "How much is the ABC trek?")]
-        first = await llm.chat(question, [TOOL])
-        if not first.tool_calls:
-            print(f"{name}: no tool call; answered {first.content[:80]!r}")
+        tools = [TOOL, ANSWER_TOOL_DEFINITION]
+        first = await llm.chat(question, tools)
+        if not [c for c in first.tool_calls if c.name != ANSWER_TOOL]:
+            print(f"{name}: no tool call; answered {final_reply(first)[:80]!r}")
             return False
         results = [
             Message(
@@ -54,9 +58,11 @@ async def check(name: str, llm: LLM) -> bool:
             for c in first.tool_calls
         ]
         final = await llm.chat(
-            [*question, Message("assistant", first.content, first.tool_calls), *results], [TOOL]
+            [*question, Message("assistant", first.content, first.tool_calls), *results], tools
         )
-        print(f"{name}: tool round trip OK ({final.model}): {final.content[:100]}")
+        reply = final_reply(final)
+        json.loads(reply)
+        print(f"{name}: tool round trip OK ({final.model}): {reply[:100]}")
         return True
     except (LLMError, ValueError) as exc:
         print(f"{name}: FAILED: {exc}", file=sys.stderr)

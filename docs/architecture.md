@@ -158,7 +158,7 @@ Useful indexes: `question_groups (review_status, ask_count desc)`, `question_log
 
 | Failure | Behaviour |
 |---|---|
-| LLM 429/5xx/timeout | Retry once after 2 s; then, if `LLM_FALLBACK_PROVIDER` is set, the same call goes to the fallback provider (ADR-0009; also on any other LLM error); both fail → outcome `error`, fallback message |
+| LLM 429/5xx/timeout, or Groq `tool_use_failed` (the model called a tool that wasn't offered) | Retry once after 2 s; then, if `LLM_FALLBACK_PROVIDER` is set, the same call goes to the fallback provider (ADR-0009; also on any other LLM error); both fail → outcome `error`, fallback message |
 | Invalid LLM JSON | Retry once → outcome `fallback` (`invalid_llm_output`) |
 | Embedding API down | Outcome `error`, fallback message; ingestion job fails visibly in admin |
 | DB down | 503 with fallback message from the API layer |

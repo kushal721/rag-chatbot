@@ -32,6 +32,7 @@ class LiveSource:
     key: str
     values: Mapping[str, Scalar]
     updated_at: datetime
+    filled_in: str | None = None  # "V2" when it is a placeholder filled in that verified answer
 
     def fact_ids(self) -> list[str]:
         """`dataset:key:field` for each value (the format of used_live_facts)."""

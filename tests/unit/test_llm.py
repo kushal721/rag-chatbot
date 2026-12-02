@@ -15,6 +15,7 @@ from app.llm import (
     GeminiLLM,
     GroqLLM,
     LLMAuthError,
+    LLMBadGenerationError,
     LLMRateLimitError,
     LLMRequestError,
     LLMResponseError,
@@ -244,6 +245,39 @@ async def test_client_errors_not_retried(
     assert sleeps.calls == []
 
 
+def tool_use_failed() -> httpx.Response:
+    return httpx.Response(
+        400,
+        json={
+            "error": {
+                "message": "tool call validation failed: attempted to call tool 'answer' which was "
+                "not in request.tools",
+                "type": "invalid_request_error",
+                "code": "tool_use_failed",
+                "failed_generation": '{"name": "answer"}',
+            }
+        },
+    )
+
+
+@respx.mock
+async def test_bad_tool_generation_retried(http: httpx.AsyncClient, sleeps: Sleeps) -> None:
+    # Groq rejects a reply that calls an unknown tool; that's the model's output, not our
+    # request, and a second try usually succeeds.
+    route = respx.post(GROQ_URL).mock(side_effect=[tool_use_failed(), groq_reply()])
+    assert (await groq(http, sleeps).chat(MESSAGES, [PRICE_TOOL])).content == ANSWER
+    assert route.call_count == 2
+    assert sleeps.calls == [2.0]
+
+
+@respx.mock
+async def test_bad_tool_generation_twice(http: httpx.AsyncClient, sleeps: Sleeps) -> None:
+    respx.post(GROQ_URL).mock(side_effect=[tool_use_failed(), tool_use_failed()])
+    with pytest.raises(LLMBadGenerationError, match="tool call validation failed") as exc:
+        await groq(http, sleeps).chat(MESSAGES, [PRICE_TOOL])
+    assert isinstance(exc.value, LLMResponseError)
+
+
 @respx.mock
 async def test_timeout_and_network_errors(http: httpx.AsyncClient, sleeps: Sleeps) -> None:
     respx.post(GROQ_URL).mock(side_effect=[httpx.ReadTimeout("slow"), groq_reply()])
@@ -320,6 +354,39 @@ async def test_gemini_tool_calls_keep_signature(http: httpx.AsyncClient, sleeps:
         }
     ]
     assert body["generationConfig"]["responseMimeType"] == "application/json"
+
+
+async def test_gemini_schema_translated_to_openapi_subset(
+    http: httpx.AsyncClient, sleeps: Sleeps
+) -> None:
+    # Tool schemas are standard JSON Schema (what Groq validates against); Gemini takes the
+    # OpenAPI subset: no type lists (nullable instead) and no additionalProperties.
+    tool = Tool(
+        "answer",
+        "Final reply",
+        {
+            "type": "object",
+            "properties": {
+                "q": {"type": ["string", "null"], "description": "or null"},
+                "tags": {"type": "array", "items": {"type": ["integer", "null"]}},
+                "extra": {"type": "object", "properties": {"a": {"type": "string"}}},
+            },
+            "required": ["q"],
+            "additionalProperties": False,
+        },
+    )
+    body = gemini(http, sleeps).request_body(MESSAGES, [tool], True)
+    [declaration] = body["tools"][0]["functionDeclarations"]
+    assert declaration["parameters"] == {
+        "type": "object",
+        "properties": {
+            "q": {"type": "string", "nullable": True, "description": "or null"},
+            "tags": {"type": "array", "items": {"type": "integer", "nullable": True}},
+            "extra": {"type": "object", "properties": {"a": {"type": "string"}}},
+        },
+        "required": ["q"],
+    }
+    assert tool.parameters["properties"]["q"]["type"] == ["string", "null"]  # not mutated
 
 
 async def test_gemini_tool_without_arguments_omits_parameters(

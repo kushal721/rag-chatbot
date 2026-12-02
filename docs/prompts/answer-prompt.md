@@ -61,6 +61,7 @@ Verified answers in SOURCES always have their placeholders filled, and each fill
 ## Tuning notes
 
 - Temperature 0–0.2; JSON mode / response format when the provider supports it.
+- The output schema is also offered as an `answer` tool (`answer-pipeline.md` step 4), so a model that delivers the JSON as a tool call still works. `clarifying_question` is typed `["string", "null"]` there because the prompt allows null and Groq checks tool arguments against the schema.
 - If the evaluation shows the LLM says 100 too easily (low LLM-only calibration), make the rubric stricter — the safety checks still apply regardless.
 - The draft written at low confidence is valuable for admin review; keep rule "still write your best short draft".
 
