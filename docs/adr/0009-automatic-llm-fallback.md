@@ -9,7 +9,7 @@ ADR-0002 put the LLM behind one module with Groq as the default and Gemini as an
 - `LLM_FALLBACK_PROVIDER` (empty, `groq` or `gemini`) and `LLM_FALLBACK_MODEL` configure an optional second provider. It must differ from `LLM_PROVIDER`.
 - `app/llm.py` wraps both in `FallbackLLM`. Each `chat()` call tries the primary first. The primary retries once after 2 s on 429, 5xx, timeout or network errors (architecture §5). If it still fails, for **any** `LLMError` (also auth, rejected request or unusable response), the same call goes to the fallback, which gets one retry of its own. If both fail, the fallback's error is raised with the primary's as its cause, and the pipeline returns the `error` outcome as before.
 - Fallback is per call, so a tool loop can continue on the other provider. Messages and tool calls are provider-neutral. For Gemini, a tool call that came from Groq has no thought signature, so it is sent with Google's documented skip marker.
-- `LLMResponse.model` names the provider and model that answered (`groq:qwen/qwen3.8-27b`), and that is what `question_log.model` stores.
+- `LLMResponse.model` names the provider and model that answered (`groq:openai/gpt-oss-120b`), and that is what `question_log.model` stores.
 
 ## Consequences
 - Free-tier outages and quota limits on one provider no longer reach the customer while the other works.

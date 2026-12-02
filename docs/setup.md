@@ -15,7 +15,7 @@ cp .env.example .env
 ## 2. AI keys
 
 - **Gemini** (embeddings, and optional LLM): aistudio.google.com → *Get API key* → `GEMINI_API_KEY`. Embedding model `gemini-embedding-001` with output dimension `EMBEDDING_DIM=768`. Check it works with `python scripts/check_embeddings.py`: it prints the dimension and the similarity of a paraphrase vs an unrelated question.
-- **Groq** (default LLM): console.groq.com → *API Keys* → `GROQ_API_KEY`; choose a model that supports JSON output and tool calling → `LLM_MODEL` (tested: `qwen/qwen3.8-27b`; `openai/gpt-oss-120b` fails tool requests on Groq).
+- **Groq** (default LLM): console.groq.com → *API Keys* → `GROQ_API_KEY`; choose a model that supports JSON output and tool calling → `LLM_MODEL` (tested with the answer pipeline, 2026-12-02: `openai/gpt-oss-120b` recommended; `qwen/qwen3.8-27b` often garbles tool names, which Groq rejects). Free tier: 8,000 tokens per minute and 1,000 requests per day per model. One question uses about 2.6k tokens per LLM call and 2–3 calls with live data, so expect one or two questions per minute; beyond that the fallback provider answers.
 - **Fallback LLM** (optional, recommended): `LLM_FALLBACK_PROVIDER=gemini` and `LLM_FALLBACK_MODEL` (e.g. `gemini-3.8-flash`). If the main provider fails, the same request goes to the fallback (ADR-0009). Check both with `python scripts/check_llm.py`: a JSON answer and a tool-call round trip per provider.
 - Free tiers are rate-limited and change over time; over the limit returns HTTP 429, not a bill. Free-tier data may be used by providers — demo data must be fictional.
 

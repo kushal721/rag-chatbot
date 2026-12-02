@@ -12,7 +12,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `scripts/seed_live_data.py data/seed [--test]` and `data/seed/live_datasets.yaml`: validates all rows first, creates the 4 demo data sets, safe to re-run (#12)
 - LLM tools `list_live_datasets` and `get_live_facts` (`app/livedata/tools.py`): catalogue of data sets in the tool description, typed exact-match filters, `existing_values` when nothing matches, one `L#` source per returned row, max 20 rows (#12)
 
+- Generation step (`app/pipeline/generate.py`): prompt loaded from `docs/prompts/answer-prompt.md`, sources block (`D#`, `V#`, placeholder `L#`), live-data tool loop up to `LLM_MAX_TOOL_ROUNDS`, output schema also offered as an `answer` tool, lenient JSON parsing with schema validation, one retry on invalid output, `live_facts_used` checked against the facts seen in the request (#13)
+
+### Changed
+- Recommended Groq model is now `openai/gpt-oss-120b`: with the `answer` tool it passes the tool round trip, while `qwen/qwen3.8-27b` often garbles tool names; `scripts/check_llm.py` offers the `answer` tool like the pipeline (#13)
+
 ### Fixed
+- Groq `tool_use_failed` (the model called a tool that wasn't offered) is retried once like a 5xx instead of failing at once (#13)
+- Gemini tool schemas are translated to its OpenAPI subset (`["string", "null"]` → `nullable`, no `additionalProperties`) (#13)
 - Gemini tool declarations omit `parameters` for tools without arguments (Gemini rejects an object schema with no properties) (#12)
 
 ## [0.2.0] - 2026-12-01

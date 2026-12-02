@@ -107,7 +107,10 @@ Every source gets a short ID for citation: `D3` (chunk), `V1` (verified answer),
 }
 ```
 
+- The same object is also offered as an `answer` tool, and the reply is accepted either as JSON text or as a call to that tool. Models on Groq often try to deliver the final JSON as a tool call ("answer", "json"), and Groq rejects a call to a tool that wasn't offered. Live-data tools are offered for up to `LLM_MAX_TOOL_ROUNDS` rounds; the call after the last round offers only `answer`.
+- Accepted leniently: JSON in a code fence or after other text, `confidence` as `100.0` or `"100"`, missing optional fields (lists empty, `needs_clarification` false). Rejected: missing `answer` or `confidence`, confidence outside 0–100 or fractional, `needs_clarification` without a `clarifying_question`.
 - Invalid JSON → one retry with a "return valid JSON only" message → still invalid → outcome `fallback`, `fallback_reason = "invalid_llm_output"`.
+- `question_log.live_facts_used` = the `used_live_facts` entries that match a fact seen in this request (tool result or filled placeholder), then every fact of each cited `L#` source. Models garble these IDs (`trek_prices:key:ebc:price_usd`), and an over-complete list only marks more groups stale.
 - Provider error/timeout → outcome `error`, user gets the fallback message.
 
 ### Step 5 — Safety checks (code, `pipeline/safety.py`)

@@ -48,6 +48,12 @@ CI runs unit + integration tests. The evaluation uses real API keys and runs fro
 - Below-100 → `needs_review` unless `out_of_scope`; approved groups stay approved
 - Draft saved even when the fallback is shown; masked text stored
 
+**Generation (`pipeline/generate.py`)**
+- Prompt read from the doc markers, placeholders filled, JSON example braces untouched; sources block format for `D#` (page, page range, section), `V#`, placeholder `L#`
+- Tool loop: tools offered up to `LLM_MAX_TOOL_ROUNDS`, then only `answer`; tool results become `L#`; parallel calls in one round; reply accepted as text or `answer` tool call
+- JSON: lenient wrapping accepted, schema violations rejected; one retry, then `invalid_llm_output`; provider errors propagate
+- `live_facts_used` keeps only facts seen in the request plus facts of cited `L#`
+
 **Live data and sheets (`livedata/`, sheet validation ≥ 90 %)**
 - Type validation per field type (money symbols/codes, DD/MM/YYYY dates, thousands separators; invalid values name the column); keys lowercase; unknown columns rejected
 - Repo contract on fake and Postgres: add / change / unchanged (no history), delete, history newest first, data set `updated_at` bumped; staleness (manual vs sheet)
