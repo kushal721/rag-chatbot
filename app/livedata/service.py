@@ -15,12 +15,21 @@ Blank optional fields are left out of the stored values; blank required fields a
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from app.repo.live_data import DatasetDef, FactChange, FieldDef, LiveDataRepo, LiveDataset, Scalar
+from app.repo.live_data import (
+    DatasetDef,
+    FactChange,
+    FieldDef,
+    LiveDataRepo,
+    LiveDataset,
+    LiveFact,
+    Scalar,
+    UnknownDatasetError,
+)
 
 # Row keys appear in placeholders ({dataset.field:key}) and tool calls.
 KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -148,3 +157,21 @@ def data_as_of(dataset: LiveDataset) -> datetime:
 def is_stale(dataset: LiveDataset, now: datetime, stale_days: int) -> bool:
     """True when the data is older than LIVE_DATA_STALE_DAYS (admin shows a warning)."""
     return now - data_as_of(dataset) > timedelta(days=stale_days)
+
+
+# Rows by data set name, then key: what placeholders are filled from (pipeline/verified.py).
+type LiveSnapshot = Mapping[str, Mapping[str, LiveFact]]
+
+
+async def load_snapshot(
+    repo: LiveDataRepo, datasets: Iterable[str]
+) -> dict[str, dict[str, LiveFact]]:
+    """Current rows of the named data sets. Unknown names are left out, so placeholders that
+    use them stay unresolved."""
+    snapshot: dict[str, dict[str, LiveFact]] = {}
+    for name in sorted(set(datasets)):
+        try:
+            snapshot[name] = {f.key: f for f in await repo.list_facts(name)}
+        except UnknownDatasetError:
+            continue
+    return snapshot

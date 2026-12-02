@@ -74,7 +74,7 @@ How the defaults follow from the table:
 Normalise (trim, collapse whitespace; keep original casing for the LLM) and embed with `embeddings.embed(text, task="query")`.
 
 ### Step 2 — Verified answer, direct match
-- Search `verified_answers` where `status = 'active'` and (`review_by` is null or in the future) by cosine similarity to the question embedding.
+- Search `verified_answers` where `status = 'active'` and (`review_by` is null or on/after today in `BUSINESS_TIMEZONE`) by cosine similarity to the question embedding.
 - Check candidates in similarity order. The first one with similarity ≥ `VERIFIED_DIRECT_THRESHOLD` **and** an entity-guard result (§9) of `same` against this question → **fill placeholders** (§6). A strong match whose guard result is `subset` is not returned directly but can still be a context source in step 3. A `conflict` match is skipped entirely.
   - All placeholders resolved → return it: outcome `verified`, final confidence 100, source = the verified answer (+ "as of" date for any live fact used).
   - A placeholder can't be resolved (row/field missing) → don't use it directly; flag the verified answer `needs_recheck` (reason `missing_live_field`) and continue to step 3.
@@ -182,6 +182,16 @@ Configured per business in `app/business.json` (`fallback` section). Structure:
 
 Syntax: `{dataset.field:key}` — e.g. `{trek_prices.price_usd:abc}` → value of `price_usd` in the `trek_prices` row with key `abc`. Optional format: `{trek_prices.price_usd:abc|usd}`.
 
+| Format | Value | Renders |
+|---|---|---|
+| (none) | any | as stored: `950`, `2027-03-06`, `Annapurna Base Camp` |
+| `usd` / `npr` | number | `USD 1,450`, `NPR 3,000`, `USD 950.50` |
+| `percent` | number | `10%` |
+| `number` | number | `1,450` |
+| `date` | ISO date | `6 March 2027` |
+
+A format that doesn't fit the value (e.g. `|usd` on text) or an unknown format is unresolved, like a missing row or field. "(as of …)" uses the **oldest** update date among the filled values and goes before the final `.`/`!`/`?`. Each filled value in a context verified answer becomes one `L#` (repeats of the same fact within an answer share it).
+
 - Filling is a pure function in `pipeline/verified.py`. Unknown dataset/field/key → unresolved (see step 2).
 - The same filling is used for direct matches (step 2) and for context sources (step 3).
 
@@ -196,6 +206,7 @@ A verified answer is shown without the LLM or safety checks, so a price typed in
   - seat counts ("3 seats left")
   - any number equal to a current live value for a row that is either in the draft's `live_facts_used` or keyed by an entity (§9) in the question. Example: "10 days" when `trek_prices.days:abc` = 10.
 - Other numbers are allowed: altitudes, distances, "minimum 2 trekkers". They come from documents, and SC-2 checked them when the draft was generated.
+- Suggestions (and the automatic replacements below) only use a field of the literal's kind when the data set definitions are known: money → a `money` field, "10%" → a `number` field with unit `%`, a date → a `date` field, seats → an `int` field, a bare number → `int`, `money` or a non-% `number`. One match → suggested; several → no suggestion.
 - Every placeholder must resolve against current live data. Unknown dataset, field or key → rejected.
 - **Approve draft** first replaces literals that exactly match a value in the draft's `live_facts_used` with the matching placeholder (e.g. "USD 950" → `{trek_prices.price_usd:abc|usd}`), then validates. If only these automatic replacements were made, it still counts as "approved as-is" in reports.
 - Any literal still left → `422` listing each literal, its position and (when it equals a current live value) the suggested placeholder. The admin UI offers "replace with placeholder" for each item. There is no override.

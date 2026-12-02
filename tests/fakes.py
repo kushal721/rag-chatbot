@@ -36,6 +36,7 @@ from app.repo.live_data import (
 )
 from app.repo.retrieval import ChunkHit
 from app.repo.settings import Json
+from app.repo.verified import NewVerifiedAnswer, NotActiveError, VerifiedAnswer, VerifiedMatch
 
 KATHMANDU = timezone(timedelta(hours=5, minutes=45))
 
@@ -153,7 +154,7 @@ class FakeQuestionLogRepo:
 
 @dataclass
 class FakeVerifiedAnswer:
-    """Just the columns document versioning touches; the full repo arrives with #14."""
+    """Just the columns document versioning touches (FakeDocumentsRepo's own store)."""
 
     related_document_ids: list[uuid.UUID]
     status: str = "active"
@@ -376,6 +377,81 @@ class FakeLiveDataRepo:
         self.datasets[dataset] = dataclasses.replace(self.datasets[dataset], updated_at=now)
 
 
+class FakeVerifiedAnswersRepo:
+    """In-memory verified answers with embeddings; similarity is exact cosine."""
+
+    def __init__(self, clock: FixedClock | None = None) -> None:
+        self.clock = clock or FixedClock()
+        self.answers: dict[uuid.UUID, VerifiedAnswer] = {}
+        self.embeddings: dict[uuid.UUID, list[float]] = {}
+
+    async def search(
+        self, embedding: Sequence[float], *, today: date, limit: int
+    ) -> list[VerifiedMatch]:
+        matches = [
+            VerifiedMatch(a, cosine(embedding, self.embeddings[a.id]))
+            for a in self.answers.values()
+            if a.status == "active" and (a.review_by is None or a.review_by >= today)
+        ]
+        return sorted(matches, key=lambda m: (-m.similarity, str(m.answer.id)))[:limit]
+
+    async def create(self, answer: NewVerifiedAnswer) -> VerifiedAnswer:
+        return self._insert(answer, 1, None)
+
+    async def new_version(
+        self, previous_id: uuid.UUID, answer: NewVerifiedAnswer
+    ) -> VerifiedAnswer:
+        previous = self.answers.get(previous_id)
+        if previous is None or previous.status != "active":
+            raise NotActiveError(str(previous_id))
+        self.answers[previous_id] = dataclasses.replace(previous, status="superseded")
+        return self._insert(answer, previous.version + 1, previous_id)
+
+    async def get(self, answer_id: uuid.UUID) -> VerifiedAnswer | None:
+        return self.answers.get(answer_id)
+
+    async def history(self, answer_id: uuid.UUID) -> list[VerifiedAnswer]:
+        if answer_id not in self.answers:
+            return []
+        first = self.answers[answer_id]
+        while first.supersedes_id is not None:
+            first = self.answers[first.supersedes_id]
+        chain = [first]
+        while nxt := next(
+            (a for a in self.answers.values() if a.supersedes_id == chain[-1].id), None
+        ):
+            chain.append(nxt)
+        return chain
+
+    async def flag_recheck(self, answer_id: uuid.UUID, reason: str) -> None:
+        if answer_id in self.answers:
+            self.answers[answer_id] = dataclasses.replace(
+                self.answers[answer_id], needs_recheck=True, recheck_reason=reason
+            )
+
+    def _insert(
+        self, answer: NewVerifiedAnswer, version: int, supersedes_id: uuid.UUID | None
+    ) -> VerifiedAnswer:
+        record = VerifiedAnswer(
+            id=uuid.uuid4(),
+            question=answer.question,
+            answer_template=answer.answer_template,
+            version=version,
+            status="active",
+            supersedes_id=supersedes_id,
+            group_id=answer.group_id,
+            related_document_ids=tuple(answer.related_document_ids),
+            review_by=answer.review_by,
+            needs_recheck=False,
+            recheck_reason=None,
+            approved_by=answer.approved_by,
+            approved_at=self.clock.now(),
+        )
+        self.answers[record.id] = record
+        self.embeddings[record.id] = list(answer.embedding)
+        return record
+
+
 @dataclass(frozen=True)
 class FakeRepo(Repos):
     settings: FakeSettingsRepo = field(default_factory=FakeSettingsRepo)
@@ -383,6 +459,7 @@ class FakeRepo(Repos):
     documents: FakeDocumentsRepo = field(default_factory=FakeDocumentsRepo)
     retrieval: FakeRetrievalRepo = field(init=False)
     live_data: FakeLiveDataRepo = field(default_factory=FakeLiveDataRepo)
+    verified: FakeVerifiedAnswersRepo = field(default_factory=FakeVerifiedAnswersRepo)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "retrieval", FakeRetrievalRepo(self.documents))
