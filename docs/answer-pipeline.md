@@ -199,7 +199,13 @@ Defined in `livedata/tools.py`:
 | Tool | Arguments | Returns |
 |---|---|---|
 | `list_live_datasets` | — | dataset names, descriptions, fields |
-| `get_live_facts` | `dataset`, `key?`, `filters?` | rows `{key, fields…, updated_at}` (max 20) |
+| `get_live_facts` | `dataset`, `key?`, `filters?` | rows `{source, key, fields…, updated_at}` (max 20) |
+
+- `filters` is a list of exact matches, `[{"field": "trek", "value": "abc"}]` (text ignores case; numbers, money and dates are parsed by field type, so `"USD 1,450"` matches 1450). A list of pairs, not an object, because Gemini's tool schema subset rejects objects without fixed properties. A plain object is accepted too.
+- The `get_live_facts` description lists every data set with its description, key field and typed fields, so the LLM usually needs no `list_live_datasets` round.
+- No match → empty `rows` plus `existing_values` (up to 20 per filtered field), so the LLM can correct a guessed value in the next round. Bad arguments (unknown data set or field, unparsable value) → `{"error": …}`; never an exception.
+- `updated_at` is the date in `BUSINESS_TIMEZONE`.
+- Each returned row becomes one `L#` source (data set, key, values, `updated_at`), numbered after any `L#` already used by filled placeholders. The same row returned again keeps its ID; a row that changed mid-request gets a new one.
 
 Tool results are added as `L#` sources and used by SC-3.
 

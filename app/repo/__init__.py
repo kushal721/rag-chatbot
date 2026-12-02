@@ -12,6 +12,7 @@ from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
 from app.repo.documents import DocumentsRepo, PgDocumentsRepo
+from app.repo.live_data import LiveDataRepo, PgLiveDataRepo
 from app.repo.question_log import PgQuestionLogRepo, QuestionLogRepo
 from app.repo.retrieval import PgRetrievalRepo, RetrievalRepo
 from app.repo.settings import PgSettingsRepo, SettingsRepo
@@ -23,6 +24,7 @@ class Repos:
     question_log: QuestionLogRepo
     documents: DocumentsRepo
     retrieval: RetrievalRepo
+    live_data: LiveDataRepo
 
 
 def postgres_repos(pool: AsyncConnectionPool[AsyncConnection[DictRow]]) -> Repos:
@@ -31,4 +33,5 @@ def postgres_repos(pool: AsyncConnectionPool[AsyncConnection[DictRow]]) -> Repos
         question_log=PgQuestionLogRepo(pool),
         documents=PgDocumentsRepo(pool),
         retrieval=PgRetrievalRepo(pool),
+        live_data=PgLiveDataRepo(pool),
     )

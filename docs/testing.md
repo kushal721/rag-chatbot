@@ -49,7 +49,11 @@ CI runs unit + integration tests. The evaluation uses real API keys and runs fro
 - Draft saved even when the fallback is shown; masked text stored
 
 **Live data and sheets (`livedata/`, sheet validation ≥ 90 %)**
-- Type validation per field type; bad rows skipped with row numbers; sheet unreadable → no changes, status failed
+- Type validation per field type (money symbols/codes, DD/MM/YYYY dates, thousands separators; invalid values name the column); keys lowercase; unknown columns rejected
+- Repo contract on fake and Postgres: add / change / unchanged (no history), delete, history newest first, data set `updated_at` bumped; staleness (manual vs sheet)
+- Tools: `L#` per row, IDs stable within a request, filters by type, `existing_values` on no match, errors returned not raised, max 20 rows, schemas within Gemini's subset
+- Seed: committed `data/seed` validates; re-run is a no-op; any invalid row → nothing written
+- Sheets: bad rows skipped with row numbers; sheet unreadable → no changes, status failed
 - Diff: add / change / remove; removals only on a successful read; history rows written
 - Manual edits rejected (409) when linked; unlink keeps data
 - Value change marks dependent groups stale

@@ -322,6 +322,17 @@ async def test_gemini_tool_calls_keep_signature(http: httpx.AsyncClient, sleeps:
     assert body["generationConfig"]["responseMimeType"] == "application/json"
 
 
+async def test_gemini_tool_without_arguments_omits_parameters(
+    http: httpx.AsyncClient, sleeps: Sleeps
+) -> None:
+    # Gemini rejects an OBJECT schema with no properties.
+    no_args = Tool("list_things", "List things", {"type": "object", "properties": {}})
+    body = gemini(http, sleeps).request_body(MESSAGES, [no_args], True)
+    assert body["tools"][0]["functionDeclarations"] == [
+        {"name": "list_things", "description": "List things"}
+    ]
+
+
 @respx.mock
 async def test_gemini_sends_tool_round_trip(http: httpx.AsyncClient, sleeps: Sleeps) -> None:
     route = respx.post(GEMINI_URL).mock(return_value=gemini_reply({"text": ANSWER}))

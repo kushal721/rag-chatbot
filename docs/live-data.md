@@ -29,12 +29,28 @@ The bot only ever reads `live_facts`. Each **data set** (e.g. `trek_prices`, `de
 | `offers` | offer slug | `title` text, `discount_percent` number, `valid_until` date, `conditions` text |
 | `permit_fees` | permit slug | `permit_name` text, `fee_npr` money, `fee_usd` money |
 
-Seed CSVs: `data/seed/*.csv`.
+Seed: `data/seed/live_datasets.yaml` (definitions: title, description, key field, typed fields with `required` and `unit`) and one `data/seed/<name>.csv` per data set. `python scripts/seed_live_data.py data/seed` validates every row first, creates missing data sets, and adds or updates rows with history (`changed_by = 'seed'`). Existing data sets keep their definition, and rows not in the CSV stay, so it is safe to run again.
+
+### Field types and keys
+
+Every way rows arrive (seed, admin edit, CSV import, sheet sync) uses the same parser (`livedata/service.py`):
+
+| Type | Accepts | Stored as |
+|---|---|---|
+| `text` | anything (trimmed) | string |
+| `int` | `14`, `1,200` | integer |
+| `number` | `10`, `12.5`, `1,200.5` | integer when whole, else decimal |
+| `money` | `950`, `$950`, `USD 950`, `Rs 3,000`, `950.50 NPR` (USD, NPR, INR, EUR, GBP, Rs, NRs, $ € £ ₹); rounded to 2 decimals | integer when whole, else decimal |
+| `date` | `2027-03-06` or `06/03/2027` (DD/MM/YYYY) | ISO date string |
+
+- Blank optional fields are left out of the row; a blank required field, a bad value or an unknown column rejects the row with the column and reason.
+- Keys are lowercase letters, digits, `_` and `-` (`abc`, `abc-2027-03-06`), because they appear in placeholders and tool calls. Data set and field names are lowercase identifiers (`trek_prices`, `price_usd`).
+- Writing a row with the same values is a no-op: no history entry, `updated_at` unchanged.
 
 ## 3. Manual mode (admin page)
 
 - Table view per data set with add / edit / delete; inline validation by field type
-- "Updated X days ago" per data set; warning after `LIVE_DATA_STALE_DAYS` (14)
+- "Updated X days ago" per data set; warning after `LIVE_DATA_STALE_DAYS` (14). A manual data set's age counts from its last row change; a sheet-linked one from its last successful sync, even if nothing changed (`is_stale` in `livedata/service.py`)
 - CSV import (validated, preview before apply) and CSV export
 - Every change writes `live_fact_history` (who, old, new, when)
 

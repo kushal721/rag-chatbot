@@ -1,0 +1,342 @@
+"""live_datasets, live_facts and live_fact_history (docs/live-data.md, FR-7).
+
+A data set has typed fields; each row (fact) is a key plus a JSON object of field values.
+Every row change is one transaction that writes the row, a history entry (old and new values,
+who) and bumps the data set's `updated_at`. Writing the same values again changes nothing and
+writes no history. Values are validated before they get here (`app/livedata/service.py`).
+"""
+
+import re
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Literal, Protocol, get_args
+
+from psycopg import AsyncConnection
+from psycopg.rows import DictRow
+from psycopg.types.json import Jsonb
+from psycopg_pool import AsyncConnectionPool
+
+FieldType = Literal["text", "number", "int", "date", "money"]
+FIELD_TYPES: tuple[str, ...] = get_args(FieldType)
+Source = Literal["manual", "sheet"]
+FactChange = Literal["added", "changed", "unchanged"]
+# Stored values: text, numbers (money and number as int when whole), dates as ISO strings.
+type Scalar = str | int | float
+
+# Data set and field names appear in placeholders ({dataset.field:key}) and tool calls.
+NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+@dataclass(frozen=True)
+class FieldDef:
+    name: str
+    type: FieldType
+    required: bool = False
+    unit: str | None = None  # e.g. "USD", "NPR", "days", "%"
+
+    def to_json(self) -> dict[str, Any]:
+        return {"name": self.name, "type": self.type, "required": self.required, "unit": self.unit}
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> "FieldDef":
+        return cls(
+            name=data["name"],
+            type=data["type"],
+            required=bool(data.get("required", False)),
+            unit=data.get("unit"),
+        )
+
+
+@dataclass(frozen=True)
+class DatasetDef:
+    """A data set's definition. Raises ValueError when it is not usable."""
+
+    name: str
+    title: str
+    key_field: str
+    fields: tuple[FieldDef, ...]
+    description: str | None = None
+
+    def __post_init__(self) -> None:
+        if not NAME_PATTERN.fullmatch(self.name):
+            raise ValueError(f"data set name {self.name!r} must match {NAME_PATTERN.pattern}")
+        if not self.title.strip():
+            raise ValueError(f"data set {self.name}: title is empty")
+        if not self.fields:
+            raise ValueError(f"data set {self.name}: no fields")
+        names = [f.name for f in self.fields]
+        if len(set(names)) != len(names):
+            raise ValueError(f"data set {self.name}: duplicate field names")
+        if self.key_field in names:
+            raise ValueError(f"data set {self.name}: key_field {self.key_field!r} is also a field")
+        for f in self.fields:
+            if not NAME_PATTERN.fullmatch(f.name):
+                raise ValueError(f"data set {self.name}: field name {f.name!r} is not valid")
+            if f.type not in FIELD_TYPES:
+                raise ValueError(f"data set {self.name}: field {f.name}: unknown type {f.type!r}")
+
+    def field(self, name: str) -> FieldDef | None:
+        return next((f for f in self.fields if f.name == name), None)
+
+
+@dataclass(frozen=True)
+class LiveDataset:
+    id: uuid.UUID
+    definition: DatasetDef
+    source: Source
+    updated_at: datetime  # last row change (or creation)
+    last_synced_at: datetime | None = None
+    last_sync_status: str | None = None
+
+    @property
+    def name(self) -> str:
+        return self.definition.name
+
+
+@dataclass(frozen=True)
+class LiveFact:
+    key: str
+    values: Mapping[str, Scalar]  # blank optional fields are left out
+    updated_at: datetime
+    updated_by: str | None
+
+
+@dataclass(frozen=True)
+class HistoryEntry:
+    key: str
+    old_values: Mapping[str, Scalar] | None  # None: row added
+    new_values: Mapping[str, Scalar] | None  # None: row deleted
+    changed_by: str | None
+    changed_at: datetime
+
+
+class DatasetExistsError(Exception):
+    pass
+
+
+class UnknownDatasetError(Exception):
+    pass
+
+
+class LiveDataRepo(Protocol):
+    async def list_datasets(self) -> list[LiveDataset]:
+        """All data sets, by name."""
+        ...
+
+    async def get_dataset(self, name: str) -> LiveDataset | None: ...
+
+    async def create_dataset(self, definition: DatasetDef) -> LiveDataset:
+        """Create a manual data set. Raises DatasetExistsError if the name is taken."""
+        ...
+
+    async def list_facts(self, dataset: str) -> list[LiveFact]:
+        """All rows of a data set, by key. Raises UnknownDatasetError."""
+        ...
+
+    async def upsert_fact(
+        self, dataset: str, key: str, values: Mapping[str, Scalar], changed_by: str
+    ) -> FactChange:
+        """Add or replace a row, with history. Raises UnknownDatasetError."""
+        ...
+
+    async def delete_fact(self, dataset: str, key: str, changed_by: str) -> bool:
+        """Delete a row, with history. False if there was no such row."""
+        ...
+
+    async def history(self, dataset: str, *, limit: int = 100) -> list[HistoryEntry]:
+        """Changes to a data set, newest first. Raises UnknownDatasetError."""
+        ...
+
+
+def _dataset(row: Mapping[str, Any]) -> LiveDataset:
+    return LiveDataset(
+        id=row["id"],
+        definition=DatasetDef(
+            name=row["name"],
+            title=row["title"],
+            description=row["description"],
+            key_field=row["key_field"],
+            fields=tuple(FieldDef.from_json(f) for f in row["fields"]),
+        ),
+        source=row["source"],
+        updated_at=row["updated_at"],
+        last_synced_at=row["last_synced_at"],
+        last_sync_status=row["last_sync_status"],
+    )
+
+
+def _fact(row: Mapping[str, Any]) -> LiveFact:
+    return LiveFact(
+        key=row["key"],
+        values=row["values"],
+        updated_at=row["updated_at"],
+        updated_by=row["updated_by"],
+    )
+
+
+class PgLiveDataRepo:
+    def __init__(self, pool: AsyncConnectionPool[AsyncConnection[DictRow]]) -> None:
+        self._pool = pool
+
+    async def list_datasets(self) -> list[LiveDataset]:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                select id, name, title, description, key_field, fields, source, updated_at,
+                  last_synced_at, last_sync_status
+                from live_datasets order by name
+                """
+            )
+            rows = await cur.fetchall()
+        return [_dataset(r) for r in rows]
+
+    async def get_dataset(self, name: str) -> LiveDataset | None:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                select id, name, title, description, key_field, fields, source, updated_at,
+                  last_synced_at, last_sync_status
+                from live_datasets where name = %s
+                """,
+                (name,),
+            )
+            row = await cur.fetchone()
+        return None if row is None else _dataset(row)
+
+    async def create_dataset(self, definition: DatasetDef) -> LiveDataset:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                insert into live_datasets (name, title, description, key_field, fields)
+                values (%s, %s, %s, %s, %s)
+                on conflict (name) do nothing
+                returning id, name, title, description, key_field, fields, source, updated_at,
+                  last_synced_at, last_sync_status
+                """,
+                (
+                    definition.name,
+                    definition.title,
+                    definition.description,
+                    definition.key_field,
+                    Jsonb([f.to_json() for f in definition.fields]),
+                ),
+            )
+            row = await cur.fetchone()
+        if row is None:
+            raise DatasetExistsError(definition.name)
+        return _dataset(row)
+
+    async def list_facts(self, dataset: str) -> list[LiveFact]:
+        async with self._pool.connection() as conn:
+            dataset_id = await self._dataset_id(conn, dataset)
+            cur = await conn.execute(
+                """
+                select key, "values", updated_at, updated_by
+                from live_facts where dataset_id = %s order by key
+                """,
+                (dataset_id,),
+            )
+            rows = await cur.fetchall()
+        return [_fact(r) for r in rows]
+
+    async def upsert_fact(
+        self, dataset: str, key: str, values: Mapping[str, Scalar], changed_by: str
+    ) -> FactChange:
+        new = dict(values)
+        async with self._pool.connection() as conn, conn.transaction():
+            # Locking the data set row serialises writes to it; released at commit.
+            dataset_id = await self._dataset_id(conn, dataset, lock=True)
+            cur = await conn.execute(
+                'select "values" from live_facts where dataset_id = %s and key = %s',
+                (dataset_id, key),
+            )
+            row = await cur.fetchone()
+            old = None if row is None else row["values"]
+            if old == new:
+                return "unchanged"
+            await conn.execute(
+                """
+                insert into live_facts (dataset_id, key, "values", updated_by)
+                values (%s, %s, %s, %s)
+                on conflict (dataset_id, key) do update
+                  set "values" = excluded."values", updated_at = now(),
+                    updated_by = excluded.updated_by
+                """,
+                (dataset_id, key, Jsonb(new), changed_by),
+            )
+            await self._record_change(conn, dataset_id, key, old, new, changed_by)
+        return "added" if old is None else "changed"
+
+    async def delete_fact(self, dataset: str, key: str, changed_by: str) -> bool:
+        async with self._pool.connection() as conn, conn.transaction():
+            dataset_id = await self._dataset_id(conn, dataset, lock=True)
+            cur = await conn.execute(
+                """
+                delete from live_facts where dataset_id = %s and key = %s
+                returning "values"
+                """,
+                (dataset_id, key),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                return False
+            await self._record_change(conn, dataset_id, key, row["values"], None, changed_by)
+        return True
+
+    async def history(self, dataset: str, *, limit: int = 100) -> list[HistoryEntry]:
+        async with self._pool.connection() as conn:
+            dataset_id = await self._dataset_id(conn, dataset)
+            cur = await conn.execute(
+                """
+                select key, old_values, new_values, changed_by, changed_at
+                from live_fact_history where dataset_id = %s
+                order by changed_at desc, id desc limit %s
+                """,
+                (dataset_id, limit),
+            )
+            rows = await cur.fetchall()
+        return [HistoryEntry(**r) for r in rows]
+
+    @staticmethod
+    async def _dataset_id(
+        conn: AsyncConnection[DictRow], name: str, *, lock: bool = False
+    ) -> uuid.UUID:
+        query = (
+            "select id from live_datasets where name = %s for update"
+            if lock
+            else "select id from live_datasets where name = %s"
+        )
+        cur = await conn.execute(query, (name,))
+        row = await cur.fetchone()
+        if row is None:
+            raise UnknownDatasetError(name)
+        dataset_id: uuid.UUID = row["id"]
+        return dataset_id
+
+    @staticmethod
+    async def _record_change(
+        conn: AsyncConnection[DictRow],
+        dataset_id: uuid.UUID,
+        key: str,
+        old: Mapping[str, Scalar] | None,
+        new: Mapping[str, Scalar] | None,
+        changed_by: str,
+    ) -> None:
+        await conn.execute(
+            """
+            insert into live_fact_history (dataset_id, key, old_values, new_values, changed_by)
+            values (%s, %s, %s, %s, %s)
+            """,
+            (
+                dataset_id,
+                key,
+                None if old is None else Jsonb(dict(old)),
+                None if new is None else Jsonb(dict(new)),
+                changed_by,
+            ),
+        )
+        await conn.execute(
+            "update live_datasets set updated_at = now() where id = %s", (dataset_id,)
+        )
