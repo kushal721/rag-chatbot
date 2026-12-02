@@ -16,6 +16,7 @@ from app.repo.live_data import LiveDataRepo, PgLiveDataRepo
 from app.repo.question_log import PgQuestionLogRepo, QuestionLogRepo
 from app.repo.retrieval import PgRetrievalRepo, RetrievalRepo
 from app.repo.settings import PgSettingsRepo, SettingsRepo
+from app.repo.verified import PgVerifiedAnswersRepo, VerifiedAnswersRepo
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,7 @@ class Repos:
     documents: DocumentsRepo
     retrieval: RetrievalRepo
     live_data: LiveDataRepo
+    verified: VerifiedAnswersRepo
 
 
 def postgres_repos(pool: AsyncConnectionPool[AsyncConnection[DictRow]]) -> Repos:
@@ -34,4 +36,5 @@ def postgres_repos(pool: AsyncConnectionPool[AsyncConnection[DictRow]]) -> Repos
         documents=PgDocumentsRepo(pool),
         retrieval=PgRetrievalRepo(pool),
         live_data=PgLiveDataRepo(pool),
+        verified=PgVerifiedAnswersRepo(pool),
     )

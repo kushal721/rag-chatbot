@@ -160,7 +160,7 @@ class TestPgDocumentsRepo(DocumentsContract):
     @pytest.fixture
     def add_answer(self, db: AsyncConnection[DictRow]) -> AddAnswer:
         async def add(answer: FakeVerifiedAnswer) -> None:
-            # Test-only insert until the verified answers repo exists (#14).
+            # Raw insert: this test is about document versioning, not the verified answers repo.
             await db.execute(
                 "insert into verified_answers (id, question, answer_template, version, status, "
                 "embedding, related_document_ids) values (%s, 'q', 'a', 1, %s, %s::vector, %s)",

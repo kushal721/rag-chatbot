@@ -19,6 +19,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, tzinfo
 from decimal import Decimal
+from typing import Literal
 
 from app.business import normalise
 from app.livedata.tools import LiveSource
@@ -33,7 +34,8 @@ _NUMBER = re.compile(rf"(?<![A-Za-z\d.,])(?:{_NUM})(?!\d)")
 _CURRENCY_BEFORE = r"(?:US\$|\$|€|£|₹|(?<![A-Za-z])(?:USD|NPR|NRs|Rs|INR|EUR|GBP)\.?)"
 _CURRENCY_AFTER = r"(?:USD|NPR|INR|EUR|GBP|dollars?|rupees?)\b"
 _MONEY = re.compile(
-    rf"{_CURRENCY_BEFORE}\s?(?P<a>{_NUM})|(?<![\d.,])(?P<b>{_NUM})\s?{_CURRENCY_AFTER}",
+    rf"(?P<ca>{_CURRENCY_BEFORE})\s?(?P<a>{_NUM})"
+    rf"|(?<![\d.,])(?P<b>{_NUM})\s?(?P<cb>{_CURRENCY_AFTER})",
     re.IGNORECASE,
 )
 _PERCENT = re.compile(rf"(?<![\d.,])(?P<n>{_NUM})\s?(?:%|percent\b|per cent\b)", re.IGNORECASE)
@@ -41,7 +43,6 @@ _PERCENT = re.compile(rf"(?<![\d.,])(?P<n>{_NUM})\s?(?:%|percent\b|per cent\b)",
 _SEATS = re.compile(
     rf"(?<![\d.,])(?P<n>{_NUM})\s+(?:\w+\s+)?(?:seats?|spots?|spaces?)\b", re.IGNORECASE
 )
-_SOURCE_REF = re.compile(r"\[?\b[DVL]\d+\b\]?")
 
 _MONTHS = {
     name: i
@@ -131,8 +132,7 @@ def _without_dates(text: str) -> str:
 
 def numbers(text: str) -> list[Decimal]:
     """Every number in `text` outside dates and source IDs (D3, [L1]), by value."""
-    text = _without_dates(_SOURCE_REF.sub(" ", text))
-    return [_decimal(m.group()) for m in _NUMBER.finditer(text)]
+    return [value for _, _, value in number_spans(text)]
 
 
 def money_amounts(text: str) -> list[Decimal]:
@@ -147,6 +147,81 @@ def percentages(text: str) -> list[Decimal]:
 def seat_counts(text: str) -> list[Decimal]:
     """Counts of seats, spots or spaces ("2 seats", "4 open spots")."""
     return [_decimal(m["n"]) for m in _SEATS.finditer(_without_dates(text))]
+
+
+LiteralKind = Literal["money", "percent", "date", "seats"]
+
+
+@dataclass(frozen=True)
+class LiveLiteral:
+    """A value written out in text that only live data may supply (SC-3 kinds)."""
+
+    text: str
+    start: int
+    end: int
+    kind: LiteralKind
+    value: Decimal | DateValue
+    currency: str | None = None  # as written: "$", "USD", "Rs", ...
+    number_start: int = 0  # where the number itself is, inside the literal
+    number_end: int = 0
+
+
+def live_literals(text: str) -> list[LiveLiteral]:
+    """Money, percentages, dates and seat counts in `text`, with positions, in order.
+    Dates are found first; the other kinds never overlap a date or each other."""
+    found = [
+        LiveLiteral(text[a:b], a, b, "date", d, number_start=a, number_end=b)
+        for a, b, d in _date_spans(text)
+    ]
+
+    def free(start: int, end: int) -> bool:
+        return not any(start < f.end and f.start < end for f in found)
+
+    for m in _MONEY.finditer(text):
+        group = "a" if m["a"] else "b"
+        if free(m.start(), m.end()):
+            currency = (m["ca"] or m["cb"]).rstrip(".")
+            found.append(
+                LiveLiteral(
+                    m.group(),
+                    m.start(),
+                    m.end(),
+                    "money",
+                    _decimal(m[group]),
+                    currency,
+                    m.start(group),
+                    m.end(group),
+                )
+            )
+    kinds: tuple[tuple[re.Pattern[str], LiteralKind], ...] = (
+        (_PERCENT, "percent"),
+        (_SEATS, "seats"),
+    )
+    for pattern, kind in kinds:
+        for m in pattern.finditer(text):
+            if free(m.start(), m.end()):
+                found.append(
+                    LiveLiteral(
+                        m.group(),
+                        m.start(),
+                        m.end(),
+                        kind,
+                        _decimal(m["n"]),
+                        number_start=m.start("n"),
+                        number_end=m.end("n"),
+                    )
+                )
+    return sorted(found, key=lambda f: f.start)
+
+
+def number_spans(text: str) -> list[tuple[int, int, Decimal]]:
+    """Positions and values of the numbers `numbers()` returns."""
+    dated = _date_spans(text)
+    return [
+        (m.start(), m.end(), _decimal(m.group()))
+        for m in _NUMBER.finditer(text)
+        if not any(m.start() < end and start < m.end() for start, end, _ in dated)
+    ]
 
 
 def quoted_terms(text: str) -> list[str]:
