@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - LLM tools `list_live_datasets` and `get_live_facts` (`app/livedata/tools.py`): catalogue of data sets in the tool description, typed exact-match filters, `existing_values` when nothing matches, one `L#` source per returned row, max 20 rows (#12)
 
 - Generation step (`app/pipeline/generate.py`): prompt loaded from `docs/prompts/answer-prompt.md`, sources block (`D#`, `V#`, placeholder `L#`), live-data tool loop up to `LLM_MAX_TOOL_ROUNDS`, output schema also offered as an `answer` tool, lenient JSON parsing with schema validation, one retry on invalid output, `live_facts_used` checked against the facts seen in the request (#13)
+- Safety checks (`app/pipeline/safety.py`): SC-1 citations, SC-2 grounding of numbers, dates and quoted terms in the cited sources (clarifying questions against all sources), SC-3 money, percentages, seat counts and dates from live data in the request plus live-question detection with whole-word `live_field_triggers`; final confidence = min(LLM, failed caps); shared normaliser for amounts, dates and numbers (#14)
 
 ### Changed
 - Recommended Groq model is now `openai/gpt-oss-120b`: with the `answer` tool it passes the tool round trip, while `qwen/qwen3.8-27b` often garbles tool names; `scripts/check_llm.py` offers the `answer` tool like the pipeline (#13)
