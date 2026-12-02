@@ -10,7 +10,7 @@ import hashlib
 import math
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
@@ -23,6 +23,16 @@ from app.repo.documents import (
     NewChunk,
     NewDocument,
     StoredVersion,
+)
+from app.repo.live_data import (
+    DatasetDef,
+    DatasetExistsError,
+    FactChange,
+    HistoryEntry,
+    LiveDataset,
+    LiveFact,
+    Scalar,
+    UnknownDatasetError,
 )
 from app.repo.retrieval import ChunkHit
 from app.repo.settings import Json
@@ -290,12 +300,89 @@ class FakeRetrievalRepo:
         return [h for _, h in sorted(matching, key=lambda x: (-x[0], x[1].chunk_id))][:limit]
 
 
+class FakeLiveDataRepo:
+    """In-memory live data; timestamps come from `clock`."""
+
+    def __init__(self, clock: FixedClock | None = None) -> None:
+        self.clock = clock or FixedClock()
+        self.datasets: dict[str, LiveDataset] = {}
+        self.facts: dict[str, dict[str, LiveFact]] = {}
+        self.changes: dict[str, list[HistoryEntry]] = {}
+
+    async def list_datasets(self) -> list[LiveDataset]:
+        return [self.datasets[n] for n in sorted(self.datasets)]
+
+    async def get_dataset(self, name: str) -> LiveDataset | None:
+        return self.datasets.get(name)
+
+    async def create_dataset(self, definition: DatasetDef) -> LiveDataset:
+        if definition.name in self.datasets:
+            raise DatasetExistsError(definition.name)
+        dataset = LiveDataset(uuid.uuid4(), definition, "manual", self.clock.now())
+        self.datasets[definition.name] = dataset
+        self.facts[definition.name] = {}
+        self.changes[definition.name] = []
+        return dataset
+
+    def _rows(self, dataset: str) -> dict[str, LiveFact]:
+        if dataset not in self.datasets:
+            raise UnknownDatasetError(dataset)
+        return self.facts[dataset]
+
+    async def list_facts(self, dataset: str) -> list[LiveFact]:
+        rows = self._rows(dataset)
+        return [rows[k] for k in sorted(rows)]
+
+    async def upsert_fact(
+        self, dataset: str, key: str, values: Mapping[str, Scalar], changed_by: str
+    ) -> FactChange:
+        rows = self._rows(dataset)
+        old = rows.get(key)
+        if old is not None and dict(old.values) == dict(values):
+            return "unchanged"
+        rows[key] = LiveFact(key, copy.deepcopy(dict(values)), self.clock.now(), changed_by)
+        self._record(dataset, key, None if old is None else old.values, values, changed_by)
+        return "added" if old is None else "changed"
+
+    async def delete_fact(self, dataset: str, key: str, changed_by: str) -> bool:
+        old = self._rows(dataset).pop(key, None)
+        if old is None:
+            return False
+        self._record(dataset, key, old.values, None, changed_by)
+        return True
+
+    async def history(self, dataset: str, *, limit: int = 100) -> list[HistoryEntry]:
+        self._rows(dataset)
+        return list(reversed(self.changes[dataset]))[:limit]
+
+    def _record(
+        self,
+        dataset: str,
+        key: str,
+        old: Mapping[str, Scalar] | None,
+        new: Mapping[str, Scalar] | None,
+        changed_by: str,
+    ) -> None:
+        now = self.clock.now()
+        self.changes[dataset].append(
+            HistoryEntry(
+                key,
+                None if old is None else dict(old),
+                None if new is None else dict(new),
+                changed_by,
+                now,
+            )
+        )
+        self.datasets[dataset] = dataclasses.replace(self.datasets[dataset], updated_at=now)
+
+
 @dataclass(frozen=True)
 class FakeRepo(Repos):
     settings: FakeSettingsRepo = field(default_factory=FakeSettingsRepo)
     question_log: FakeQuestionLogRepo = field(default_factory=FakeQuestionLogRepo)
     documents: FakeDocumentsRepo = field(default_factory=FakeDocumentsRepo)
     retrieval: FakeRetrievalRepo = field(init=False)
+    live_data: FakeLiveDataRepo = field(default_factory=FakeLiveDataRepo)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "retrieval", FakeRetrievalRepo(self.documents))

@@ -8,6 +8,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ### Added
 - LLM client (`app/llm.py`): `chat(messages, tools, json=True)` for Groq (OpenAI-compatible) and Gemini with provider-neutral messages and tool calls, JSON mode (dropped on Groq when tools are present, which Groq rejects), Gemini thought signatures kept for tool round trips, per-request timeout (`LLM_TIMEOUT_SECONDS`), one retry after 2 s on 429/5xx/timeout/network errors, typed errors; `FakeLLM`; `scripts/check_llm.py` real-API smoke check (#11)
 - Automatic LLM fallback (ADR-0009): optional `LLM_FALLBACK_PROVIDER` / `LLM_FALLBACK_MODEL`; when the primary fails, the same call goes to the fallback; `LLMResponse.model` records which provider answered (#11)
+- Live data (`app/repo/live_data.py`, `app/livedata/service.py`): data sets with typed fields (`text`, `int`, `number`, `money`, `date`), one parser for every input path (currency symbols/codes, DD/MM/YYYY, thousands separators), row upsert/delete with `live_fact_history` in one transaction, unchanged writes skipped, staleness (`LIVE_DATA_STALE_DAYS`; sheet data sets count from the last sync) (#12)
+- `scripts/seed_live_data.py data/seed [--test]` and `data/seed/live_datasets.yaml`: validates all rows first, creates the 4 demo data sets, safe to re-run (#12)
+- LLM tools `list_live_datasets` and `get_live_facts` (`app/livedata/tools.py`): catalogue of data sets in the tool description, typed exact-match filters, `existing_values` when nothing matches, one `L#` source per returned row, max 20 rows (#12)
+
+### Fixed
+- Gemini tool declarations omit `parameters` for tools without arguments (Gemini rejects an object schema with no properties) (#12)
 
 ## [0.2.0] - 2026-12-01
 

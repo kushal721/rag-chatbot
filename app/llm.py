@@ -279,6 +279,14 @@ def _openai_message(m: Message) -> dict[str, Any]:
 # --- Gemini ---------------------------------------------------------------------------------
 
 
+def _gemini_function(tool: Tool) -> dict[str, Any]:
+    declaration: dict[str, Any] = {"name": tool.name, "description": tool.description}
+    # Gemini rejects an OBJECT schema without properties; a tool without arguments has none.
+    if tool.parameters.get("properties"):
+        declaration["parameters"] = tool.parameters
+    return declaration
+
+
 class GeminiLLM(_HttpProvider):
     provider: Provider = "gemini"
 
@@ -306,14 +314,7 @@ class GeminiLLM(_HttpProvider):
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
         if tools:
-            body["tools"] = [
-                {
-                    "functionDeclarations": [
-                        {"name": t.name, "description": t.description, "parameters": t.parameters}
-                        for t in tools
-                    ]
-                }
-            ]
+            body["tools"] = [{"functionDeclarations": [_gemini_function(t) for t in tools]}]
         return body
 
     async def chat(

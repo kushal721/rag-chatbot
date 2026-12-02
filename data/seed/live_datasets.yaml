@@ -1,0 +1,48 @@
+# Live data set definitions for scripts/seed_live_data.py (docs/live-data.md section 2).
+# Rows come from <name>.csv in this folder; the first column is the key ("key").
+# Field types: text, number, int, date, money. All values are fictional demo data.
+
+- name: trek_prices
+  title: Trek prices
+  description: >-
+    Price per person in USD, length in days and what is included, per trek. The key is a
+    short trek code (e.g. abc); trek_name is the full name.
+  key_field: key
+  fields:
+    - {name: trek_name, type: text, required: true}
+    - {name: price_usd, type: money, required: true, unit: USD}
+    - {name: days, type: int, required: true, unit: days}
+    - {name: includes, type: text}
+
+- name: departures
+  title: Departures
+  description: >-
+    Fixed group departure dates with seats left and guide language. trek is the trek code
+    used as the key in trek_prices (e.g. abc); the key is <trek>-<date>.
+  key_field: key
+  fields:
+    - {name: trek, type: text, required: true}
+    - {name: date, type: date, required: true}
+    - {name: seats_left, type: int, required: true, unit: seats}
+    - {name: guide_language, type: text}
+
+- name: offers
+  title: Offers
+  description: Current discounts with their conditions and end date. The key is a short offer code.
+  key_field: key
+  fields:
+    - {name: title, type: text, required: true}
+    - {name: discount_percent, type: number, required: true, unit: "%"}
+    - {name: valid_until, type: date, required: true}
+    - {name: conditions, type: text}
+
+- name: permit_fees
+  title: Permit fees
+  description: >-
+    Trekking permit fees in NPR or USD (some permits are priced in only one). The key is a
+    short permit code; permit_name is the full name.
+  key_field: key
+  fields:
+    - {name: permit_name, type: text, required: true}
+    - {name: fee_npr, type: money, unit: NPR}
+    - {name: fee_usd, type: money, unit: USD}
