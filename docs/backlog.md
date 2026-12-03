@@ -131,7 +131,7 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #23 feat: verified answers management API
 `type:feature` `area:admin` `priority:must` · FR-14
-- [ ] List, history, edit = new version, retire, mark rechecked; template validation on save (placeholders resolve, no literal live values); tests
+- [x] List, history, edit = new version, retire, mark rechecked; template validation on save (placeholders resolve, no literal live values); tests
 
 ### #24 feat: documents management API
 `type:feature` `area:admin` `priority:must` · FR-13

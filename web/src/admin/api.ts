@@ -161,3 +161,23 @@ export function groupFromApi(g: GroupOut): QuestionGroup {
     verified_answer_id: g.verified_answer_id,
   };
 }
+
+export interface VerifiedOut {
+  id: string;
+  question: string;
+  answer_template: string;
+  version: number;
+  status: "active" | "superseded" | "retired";
+  group_id: string | null;
+  review_by: string | null;
+  needs_recheck: boolean;
+  recheck_reason: string | null;
+  approved_by: string | null;
+  approved_at: string;
+}
+
+export interface VerifiedDetailOut {
+  current: VerifiedOut;
+  versions: VerifiedOut[];
+  preview: { text: string; unresolved: string[] };
+}

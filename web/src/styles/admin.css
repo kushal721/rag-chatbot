@@ -611,3 +611,17 @@ del {
   display: grid;
   gap: 0.3rem;
 }
+
+.tabs__tab--button {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tabs__tab--button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--ink);
+}

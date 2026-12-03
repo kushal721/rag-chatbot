@@ -225,11 +225,7 @@ function Actions({ group, onChange }: { group: QuestionGroup; onChange: () => vo
     return (
       <Panel title="Approved">
         <p>This question now gets a verified answer, word for word.</p>
-        {source.live ? (
-          <p className="muted small">Manage it under Verified answers once that page is connected (#23).</p>
-        ) : (
-          <Link to={`/admin/verified/${group.verified_answer_id}`}>Open the verified answer</Link>
-        )}
+        <Link to={`/admin/verified/${group.verified_answer_id}`}>Open the verified answer</Link>
       </Panel>
     );
   }

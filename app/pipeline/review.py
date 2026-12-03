@@ -10,10 +10,18 @@ import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, tzinfo
 
-from app.livedata.service import load_snapshot
-from app.pipeline.verified import TemplateIssue, auto_convert, placeholders, validate_template
+from app.livedata.service import LiveSnapshot, load_snapshot
+from app.pipeline.verified import (
+    Definitions,
+    Rendered,
+    TemplateIssue,
+    auto_convert,
+    placeholders,
+    render,
+    validate_template,
+)
 from app.repo import Repos
 from app.repo.review import NewEvalCase
 from app.repo.verified import NewVerifiedAnswer
@@ -33,6 +41,28 @@ def live_checks(template: str) -> list[dict[str, str]]:
     for p in placeholders(template):
         seen.setdefault(p.fact_id, {"dataset": p.dataset, "key": p.key, "field": p.field})
     return list(seen.values())
+
+
+async def live_state(repos: Repos) -> tuple[Definitions, LiveSnapshot]:
+    """Every data set's definition and current rows (templates may use any of them)."""
+    datasets = await repos.live_data.list_datasets()
+    definitions = {d.name: d.definition for d in datasets}
+    return definitions, await load_snapshot(repos.live_data, definitions)
+
+
+async def template_issues(
+    template: str, question: str, *, entities: Mapping[str, Sequence[str]], repos: Repos
+) -> list[TemplateIssue]:
+    """What stops an edited template being saved (no automatic conversion: the admin wrote
+    it). Empty = it can be saved."""
+    definitions, snapshot = await live_state(repos)
+    return validate_template(template, question, snapshot, (), entities, definitions)
+
+
+async def preview(template: str, *, repos: Repos, tz: tzinfo) -> Rendered:
+    """The template as a visitor would see it now."""
+    _, snapshot = await live_state(repos)
+    return render(template, snapshot, tz)
 
 
 class NothingToApproveError(Exception):
@@ -69,9 +99,7 @@ async def prepare_template(
         template = strip_citations(draft)
     else:
         raise NothingToApproveError
-    datasets = await repos.live_data.list_datasets()
-    definitions = {d.name: d.definition for d in datasets}
-    snapshot = await load_snapshot(repos.live_data, definitions)
+    definitions, snapshot = await live_state(repos)
     if edited is None or not edited.strip():
         conversion = auto_convert(template, snapshot, draft_live_facts, definitions)
         template, converted = conversion.template, conversion.replaced

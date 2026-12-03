@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
-import type { GroupOut } from "./api";
+import type { GroupOut, VerifiedOut } from "./api";
 import { AdminSessionProvider, tokenExpiry } from "./session";
 import { AdminStoreProvider, EditError, initialState, reduce, reviewList, useAdminStore } from "./store";
 
@@ -48,9 +48,61 @@ class FakeApi {
     },
   ];
 
+  verified: VerifiedOut[] = [
+    {
+      id: "aaaaaaaa-0000-4000-8000-000000000001",
+      question: "Is there a group discount?",
+      answer_template: "Yes: {offers.discount_percent:group4|percent} off.",
+      version: 1,
+      status: "active",
+      group_id: null,
+      review_by: null,
+      needs_recheck: true,
+      recheck_reason: "document_updated",
+      approved_by: "admin",
+      approved_at: "2027-01-02T03:00:00Z",
+    },
+  ];
+
+  private chain(id: string): VerifiedOut[] {
+    const byId = new Map(this.verified.map((v) => [v.id, v]));
+    let first = byId.get(id);
+    if (!first) return [];
+    for (let prev; (prev = this.verified.find((v) => v.id === (first as VerifiedOut & { supersedes?: string }).supersedes)); ) first = prev;
+    const out = [first];
+    for (let next; (next = this.verified.find((v) => (v as VerifiedOut & { supersedes?: string }).supersedes === out.at(-1)!.id)); ) out.push(next);
+    return out;
+  }
+
+  private detail(id: string) {
+    const versions = this.chain(id);
+    const current = versions.at(-1)!;
+    return { current, versions, preview: { text: current.answer_template.replace(/\{[^}]+\}/g, "10%"), unresolved: [] } };
+  }
+
   handle(method: string, path: string, body: unknown): Response {
     this.calls.push({ method, path, body });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+    if (path.startsWith("/admin/verified?")) {
+      const status = new URLSearchParams(path.split("?")[1]).get("status");
+      const items = this.verified.filter((v) => status === "all" || v.status === status);
+      return json({ status, page: 1, page_size: 20, total: items.length, items });
+    }
+    const verified = /^\/admin\/verified\/([\w-]+)(?:\/(\w+))?$/.exec(path);
+    if (verified) {
+      const found = this.verified.find((v) => v.id === verified[1]);
+      if (!found) return json({ detail: "No such verified answer." }, 404);
+      if (method === "PUT") {
+        const edit = body as { answer_template: string; review_by: string | null };
+        found.status = "superseded";
+        const next = { ...found, id: `aaaaaaaa-0000-4000-8000-00000000000${this.verified.length + 1}`, version: found.version + 1, status: "active" as const, answer_template: edit.answer_template, review_by: edit.review_by, needs_recheck: false, recheck_reason: null, supersedes: found.id };
+        this.verified.push(next);
+        return json(this.detail(next.id));
+      }
+      if (verified[2] === "retire") found.status = "retired";
+      if (verified[2] === "rechecked") Object.assign(found, { needs_recheck: false, recheck_reason: null });
+      return json(this.detail(found.id));
+    }
     const review = /^\/admin\/review\?list=(\w+)&page=(\d+)$/.exec(path);
     if (review) {
       const items =
@@ -294,17 +346,41 @@ describe("signed in", () => {
     expect(reviewList(next, "unanswered").map((g) => g.id)).toContain("g-drone");
   });
 
-  it("editing a verified answer adds a version and supersedes the old one", async () => {
+  it("verified answers come from the API: re-check, edit as a new version, retire", async () => {
     const user = userEvent.setup();
-    visit("/admin/verified/va-group-discount");
+    visit("/admin/verified");
     await signIn(user);
-    const box = screen.getByLabelText("Answer template");
-    await user.type(box, " Ask us for details.");
+    const table = await screen.findByRole("table");
+    expect(within(table).queryByText(/Everest Base Camp/)).not.toBeInTheDocument(); // no sample data
+    await user.click(within(table).getByRole("link", { name: "Is there a group discount?" }));
+
+    expect(await screen.findByText(/Needs a re-check: document_updated/)).toBeInTheDocument();
+    expect(screen.getByText("Yes: 10% off.")).toBeInTheDocument(); // the API's preview
+    await user.click(screen.getByRole("button", { name: "Mark re-checked" }));
+    expect(await screen.findByText("Marked as re-checked.")).toBeInTheDocument();
+    expect(screen.queryByText(/Needs a re-check/)).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Answer template"), " Ask us for details.");
     await user.click(screen.getByRole("button", { name: "Save new version" }));
-    expect(screen.getByText("version 2")).toBeInTheDocument();
+    expect(await screen.findByText("version 2")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/admin/verified/aaaaaaaa-0000-4000-8000-000000000002");
     const history = screen.getByRole("heading", { name: "History" }).closest("section")!;
     expect(within(history).getByText("Superseded")).toBeInTheDocument();
     expect(within(history).getAllByText(/^v\d$/).map((e) => e.textContent)).toEqual(["v2", "v1"]);
+    expect(api.calls.find((c) => c.method === "PUT")!.body).toEqual({
+      answer_template: "Yes: {offers.discount_percent:group4|percent} off. Ask us for details.",
+      review_by: null,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Retire" }));
+    expect((await screen.findAllByText("Retired", { selector: ".pill" })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Save new version" })).not.toBeInTheDocument();
+  });
+
+  it("retiring a sample verified answer puts its question back in review", () => {
+    const state = initialState();
+    const next = reduce(state, { type: "retire", id: "va-group-discount" });
+    expect(next.groups.find((g) => g.id === "g-group-discount")!.review_status).toBe("needs_review");
   });
 
   it("edits a live data row and records the change", async () => {

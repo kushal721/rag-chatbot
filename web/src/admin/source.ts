@@ -4,11 +4,14 @@
  * care which one they use.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { fillTemplate } from "./liveData";
 import {
   AdminApiError,
   adminFetch,
   groupFromApi,
   type ApproveOut,
+  type VerifiedDetailOut,
+  type VerifiedOut,
   type GroupOut,
   type QueueItemOut,
   type RecheckItemOut,
@@ -16,7 +19,7 @@ import {
 } from "./api";
 import { useAdminSession } from "./session";
 import { current, recheckReason, reviewList, useAdminStore } from "./store";
-import type { QuestionGroup, ReviewList } from "./types";
+import type { QuestionGroup, ReviewList, VerifiedAnswer, VerifiedStatus, VerifiedVersion } from "./types";
 
 export interface QueueRow {
   id: string;
@@ -178,4 +181,139 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
     };
   }, [...deps, tick]);
   return { ...result, reload: () => setTick((t) => t + 1) };
+}
+
+// --- Verified answers (#23) ---------------------------------------------------------------------
+
+export interface VerifiedRow {
+  id: string;
+  question: string;
+  status: VerifiedStatus;
+  version: number;
+  review_by: string | null;
+  recheck: boolean;
+}
+
+export interface VerifiedView {
+  answer: VerifiedAnswer; // versions oldest first; the last one is current
+  preview: { text: string; unresolved: string[] };
+  recheck: string | null; // why it needs a re-check
+}
+
+export interface VerifiedSource {
+  live: boolean;
+  list: (status: VerifiedStatus | "all") => Promise<VerifiedRow[]>;
+  detail: (id: string) => Promise<VerifiedView | null>;
+  /** Saves a new version; resolves to the id to show next (a new version has a new id). */
+  edit: (id: string, template: string, reviewBy: string | null) => Promise<string>;
+  retire: (id: string) => Promise<void>;
+  rechecked: (id: string) => Promise<void>;
+}
+
+const version = (v: VerifiedOut): VerifiedVersion => ({
+  version: v.version,
+  question: v.question,
+  answer_template: v.answer_template,
+  status: v.status,
+  needs_recheck: v.needs_recheck ? (v.recheck_reason ?? "needs re-check") : null,
+  created_at: v.approved_at,
+  review_by: v.review_by,
+});
+
+function liveRecheck(v: VerifiedOut, unresolved: string[], today: string): string | null {
+  if (v.status !== "active") return null;
+  if (v.needs_recheck) return v.recheck_reason ?? "needs re-check";
+  if (unresolved.length) return `missing_live_field: ${unresolved.join(", ")}`;
+  if (v.review_by && v.review_by < today) return `review date ${v.review_by} passed`;
+  return null;
+}
+
+export function useVerifiedSource(): VerifiedSource {
+  const { token, signOut } = useAdminSession();
+  const { state, edits } = useAdminStore();
+
+  return useMemo<VerifiedSource>(() => {
+    if (token) {
+      const call = async <T,>(path: string, init?: RequestInit): Promise<T> => {
+        try {
+          return await adminFetch<T>(token, path, init);
+        } catch (e) {
+          if (e instanceof AdminApiError && e.status === 401) signOut();
+          throw e;
+        }
+      };
+      const today = new Date().toISOString().slice(0, 10);
+      return {
+        live: true,
+        list: async (status) => {
+          const page = await call<{ items: VerifiedOut[] }>(`/admin/verified?status=${status}`);
+          return page.items.map((v) => ({
+            id: v.id,
+            question: v.question,
+            status: v.status,
+            version: v.version,
+            review_by: v.review_by,
+            recheck: liveRecheck(v, [], today) !== null,
+          }));
+        },
+        detail: async (id) => {
+          try {
+            const d = await call<VerifiedDetailOut>(`/admin/verified/${id}/history`);
+            return {
+              answer: { id: d.current.id, group_id: d.current.group_id, versions: d.versions.map(version) },
+              preview: d.preview,
+              recheck: liveRecheck(d.current, d.preview.unresolved, today),
+            };
+          } catch (e) {
+            if (e instanceof AdminApiError && (e.status === 404 || e.status === 422)) return null;
+            throw e;
+          }
+        },
+        edit: async (id, template, reviewBy) => {
+          const d = await call<VerifiedDetailOut>(`/admin/verified/${id}`, {
+            method: "PUT",
+            body: JSON.stringify({ answer_template: template, review_by: reviewBy }),
+          });
+          return d.current.id;
+        },
+        retire: async (id) => {
+          await call(`/admin/verified/${id}/retire`, { method: "POST" });
+        },
+        rechecked: async (id) => {
+          await call(`/admin/verified/${id}/rechecked`, { method: "POST", body: "{}" });
+        },
+      };
+    }
+
+    return {
+      live: false,
+      list: async (status) =>
+        state.verified
+          .filter((a) => status === "all" || current(a).status === status)
+          .map((a) => ({
+            id: a.id,
+            question: current(a).question,
+            status: current(a).status,
+            version: current(a).version,
+            review_by: current(a).review_by,
+            recheck: recheckReason(a, state) !== null,
+          })),
+      detail: async (id) => {
+        const answer = state.verified.find((a) => a.id === id);
+        if (!answer) return null;
+        const filled = fillTemplate(current(answer).answer_template, state.datasets);
+        return {
+          answer,
+          preview: { text: filled.text, unresolved: filled.missing },
+          recheck: recheckReason(answer, state),
+        };
+      },
+      edit: async (id, template, reviewBy) => {
+        edits.editVerified(id, template, reviewBy);
+        return id;
+      },
+      retire: async (id) => edits.retire(id),
+      rechecked: async (id) => edits.rechecked(id),
+    };
+  }, [token, signOut, state, edits]);
 }

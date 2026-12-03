@@ -21,11 +21,13 @@ from pydantic import BaseModel, Field
 from app.auth import LoginThrottle, issue_token, password_matches, verify_token
 from app.business import BusinessConfig
 from app.config import Settings
+from app.embeddings import Embedder, EmbeddingError
 from app.pipeline import review
 from app.pipeline.verified import TemplateIssue
 from app.privacy import client_hash
 from app.repo import Repos
 from app.repo.review import AlreadyApprovedError, GroupDetail
+from app.repo.verified import NotActiveError, Revision, VerifiedAnswer
 
 logger = logging.getLogger(__name__)
 
@@ -407,3 +409,213 @@ async def docs_missing(group_id: uuid.UUID, body: DocsMissingRequest, request: R
     if not await repos.review.mark_docs_missing(group_id, body.note.strip()):
         raise HTTPException(404, "No such question group.")
     return _group_out(await _detail(repos, group_id))
+
+
+# --- Verified answers (#23, FR-14) ----------------------------------------------------------
+
+VerifiedFilter = Literal["active", "superseded", "retired", "all"]
+
+
+class VerifiedOut(BaseModel):
+    id: uuid.UUID
+    question: str
+    answer_template: str
+    version: int
+    status: str
+    group_id: uuid.UUID | None
+    review_by: date | None
+    needs_recheck: bool
+    recheck_reason: str | None
+    approved_by: str | None
+    approved_at: datetime
+
+    @classmethod
+    def of(cls, a: VerifiedAnswer) -> "VerifiedOut":
+        return cls(
+            id=a.id,
+            question=a.question,
+            answer_template=a.answer_template,
+            version=a.version,
+            status=a.status,
+            group_id=a.group_id,
+            review_by=a.review_by,
+            needs_recheck=a.needs_recheck,
+            recheck_reason=a.recheck_reason,
+            approved_by=a.approved_by,
+            approved_at=a.approved_at,
+        )
+
+
+class VerifiedPage(BaseModel):
+    status: VerifiedFilter
+    page: int
+    page_size: int
+    total: int
+    items: builtins.list[VerifiedOut]
+
+
+class PreviewOut(BaseModel):
+    text: str  # as a visitor sees it now, with "(as of ...)"
+    unresolved: builtins.list[str]  # placeholders that can't be filled (shown as-is)
+
+
+class VerifiedDetail(BaseModel):
+    current: VerifiedOut  # the newest version
+    versions: builtins.list[VerifiedOut]  # oldest first
+    preview: PreviewOut
+
+
+def _tz(request: Request) -> ZoneInfo:
+    business: BusinessConfig = request.app.state.business
+    return ZoneInfo(business.timezone)
+
+
+async def _preview(template: str, request: Request, repos: Repos) -> PreviewOut:
+    rendered = await review.preview(template, repos=repos, tz=_tz(request))
+    return PreviewOut(text=rendered.text, unresolved=[p.text for p in rendered.unresolved])
+
+
+async def _verified_detail(answer_id: uuid.UUID, request: Request, repos: Repos) -> VerifiedDetail:
+    versions = await repos.verified.history(answer_id)
+    if not versions:
+        raise HTTPException(404, "No such verified answer.")
+    newest = versions[-1]
+    return VerifiedDetail(
+        current=VerifiedOut.of(newest),
+        versions=[VerifiedOut.of(v) for v in versions],
+        preview=await _preview(newest.answer_template, request, repos),
+    )
+
+
+NOT_ACTIVE = "Only the active version can be changed; open the newest version."
+
+
+@router.get("/verified")
+async def list_verified(
+    request: Request,
+    status: VerifiedFilter = "active",
+    page: Annotated[int, Query(ge=1, le=10_000)] = 1,
+) -> VerifiedPage:
+    repos = _repos(request)
+    answers, total = await repos.verified.list_answers(
+        None if status == "all" else status, limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE
+    )
+    return VerifiedPage(
+        status=status,
+        page=page,
+        page_size=PAGE_SIZE,
+        total=total,
+        items=[VerifiedOut.of(a) for a in answers],
+    )
+
+
+@router.get("/verified/{answer_id}/history")
+async def verified_history(answer_id: uuid.UUID, request: Request) -> VerifiedDetail:
+    return await _verified_detail(answer_id, request, _repos(request))
+
+
+class VerifiedEdit(BaseModel):
+    answer_template: str = Field(min_length=1, max_length=4000)
+    question: str | None = Field(default=None, min_length=1, max_length=500)
+    review_by: date | None = None  # omitted = keep; null = no date
+
+
+@router.put("/verified/{answer_id}", response_model=VerifiedDetail)
+async def edit_verified(
+    answer_id: uuid.UUID, body: VerifiedEdit, request: Request
+) -> VerifiedDetail | JSONResponse:
+    repos = _repos(request)
+    current = await repos.verified.get(answer_id)
+    if current is None:
+        raise HTTPException(404, "No such verified answer.")
+    if current.status != "active":
+        raise HTTPException(409, NOT_ACTIVE)
+    template = body.answer_template.strip()
+    question = (body.question or current.question).strip()
+    if not template or not question:
+        raise HTTPException(422, "The answer and the question can't be empty.")
+    business: BusinessConfig = request.app.state.business
+    issues = await review.template_issues(
+        template, question, entities=business.entities, repos=repos
+    )
+    if issues:
+        return literal_values_error(issues)
+    embedding = None
+    if question != current.question:
+        embedder: Embedder | None = request.app.state.embedder
+        if embedder is None:
+            raise HTTPException(503, "Changing the question needs embeddings (GEMINI_API_KEY).")
+        try:
+            [embedding] = await embedder.embed([question], "query")
+        except EmbeddingError:
+            logger.exception("embedding an edited verified question failed")
+            raise HTTPException(503, "Embedding the new question failed; try again.") from None
+    review_by = body.review_by if "review_by" in body.model_fields_set else current.review_by
+    try:
+        new = await repos.verified.revise(
+            answer_id,
+            Revision(
+                question=question,
+                answer_template=template,
+                review_by=review_by,
+                embedding=embedding,
+                live_checks=review.live_checks(template),
+                approved_by=review.APPROVED_BY,
+            ),
+        )
+    except NotActiveError:
+        raise HTTPException(409, NOT_ACTIVE) from None
+    logger.info(
+        "verified answer edited",
+        extra={"previous_id": str(answer_id), "verified_answer_id": str(new.id)},
+    )
+    return await _verified_detail(new.id, request, repos)
+
+
+@router.post("/verified/{answer_id}/retire")
+async def retire_verified(answer_id: uuid.UUID, request: Request) -> VerifiedDetail:
+    repos = _repos(request)
+    if await repos.verified.get(answer_id) is None:
+        raise HTTPException(404, "No such verified answer.")
+    try:
+        await repos.verified.retire(answer_id)
+    except NotActiveError:
+        raise HTTPException(409, NOT_ACTIVE) from None
+    logger.info("verified answer retired", extra={"verified_answer_id": str(answer_id)})
+    return await _verified_detail(answer_id, request, repos)
+
+
+class RecheckedRequest(BaseModel):
+    review_by: date | None = None  # omitted = keep a future date, drop a passed one
+
+
+@router.post("/verified/{answer_id}/rechecked", response_model=VerifiedDetail)
+async def verified_rechecked(
+    answer_id: uuid.UUID, request: Request, body: RecheckedRequest | None = None
+) -> VerifiedDetail | JSONResponse:
+    repos = _repos(request)
+    current = await repos.verified.get(answer_id)
+    if current is None:
+        raise HTTPException(404, "No such verified answer.")
+    if current.status != "active":
+        raise HTTPException(409, NOT_ACTIVE)
+    preview = await _preview(current.answer_template, request, repos)
+    if preview.unresolved:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": "unresolved_placeholders",
+                "items": preview.unresolved,
+                "detail": "Some live values can't be filled; edit the answer instead.",
+            },
+        )
+    today = _today(request)
+    if body is not None and "review_by" in body.model_fields_set:
+        review_by = body.review_by
+    else:
+        review_by = current.review_by if current.review_by and current.review_by >= today else None
+    try:
+        await repos.verified.mark_rechecked(answer_id, review_by=review_by)
+    except NotActiveError:
+        raise HTTPException(409, NOT_ACTIVE) from None
+    return await _verified_detail(answer_id, request, repos)

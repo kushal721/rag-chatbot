@@ -58,11 +58,11 @@ Every admin route except login answers `401` with `WWW-Authenticate: Bearer` whe
 | `POST /admin/groups/{id}/out-of-scope` `{note?}` | Mark out of scope → the group detail |
 | `POST /admin/groups/{id}/docs-missing` `{note}` | Mark docs missing info: stays `needs_review`, flag `docs_missing`, note (required) → the group detail |
 | `PATCH /admin/groups/{id}` `{canonical_question?, topic?}` | Edit canonical text / topic |
-| `GET /admin/verified?status=active` | Verified answers list |
-| `GET /admin/verified/{id}/history` | All versions |
-| `PUT /admin/verified/{id}` `{answer_template, question?, review_by?}` | New version (old → superseded); same template validation → `422` |
-| `POST /admin/verified/{id}/retire` | Retire |
-| `POST /admin/verified/{id}/rechecked` | Clear `needs_recheck` |
+| `GET /admin/verified?status=active\|superseded\|retired\|all&page=1` | Verified answer versions, 20 per page, needing re-check first, then newest: `{status, page, page_size, total, items}`; each item `{id, question, answer_template, version, status, group_id, review_by, needs_recheck, recheck_reason, approved_by, approved_at}` |
+| `GET /admin/verified/{id}/history` | `{current, versions, preview}`: every version of the chain `id` belongs to (oldest first), the newest one, and `preview` = `{text, unresolved}`, the newest template filled from current live data as a visitor sees it; `404` unknown |
+| `PUT /admin/verified/{id}` `{answer_template, question?, review_by?}` | New version of the active answer (old → `superseded`, never changed) → the history of the new version (new `id`). The template is validated like approval but without automatic conversion → `422` (below). Omitted `review_by` keeps the date, `null` clears it. A changed question is re-embedded (`503` without embeddings); an unchanged one keeps its embedding. The group and the eval case (question, live checks) move to the new version; the re-check flag starts clear. `409` if `id` isn't the active version |
+| `POST /admin/verified/{id}/retire` | Retire the active version → history. Its group goes back to `needs_review` if it was `approved`; its eval case is deactivated. `409` if not active |
+| `POST /admin/verified/{id}/rechecked` `{review_by?}` | Clear `needs_recheck` on the active version (no new version) → history. Omitted `review_by` keeps a future date and drops a passed one; a given value (or `null`) is set. `422 {"error": "unresolved_placeholders", "items": [...]}` if a placeholder can't be filled (edit the answer instead); `409` if not active |
 | `GET /admin/documents` | Documents with version, dates, chunk count |
 | `POST /admin/documents` (multipart: `file`, `slug`, `title`, `effective_date`, `valid_until?`) | Upload new document or new version; max `MAX_UPLOAD_MB`, PDF/MD/TXT |
 | `POST /admin/documents/{id}/retire` | Retire (chunks excluded) |

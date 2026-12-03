@@ -48,9 +48,9 @@ function ModeBanner() {
     return (
       <div className="mode mode--edit" role="status">
         <p>
-          <strong>Signed in.</strong> The review queue shows real questions and your
-          actions are saved. Verified answers, live data and documents still show sample data
-          until their APIs are connected (#23–#26); changes there stay in this tab.
+          <strong>Signed in.</strong> The review queue and verified answers are real and your
+          changes are saved. Live data and documents still show sample data until their APIs
+          are connected (#24–#26); changes there stay in this tab.
         </p>
         <button type="button" className="button button--ghost button--small" onClick={signOut}>
           Sign out

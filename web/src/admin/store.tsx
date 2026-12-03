@@ -163,11 +163,19 @@ export function reduce(state: AdminState, action: Action): AdminState {
           ],
         };
       });
-    case "retire":
-      return updateVerified(state, action.id, (a) => ({
+    case "retire": {
+      const retired = updateVerified(state, action.id, (a) => ({
         ...a,
         versions: [...a.versions.slice(0, -1), { ...current(a), status: "retired" }],
       }));
+      const groupId = state.verified.find((a) => a.id === action.id)?.group_id;
+      // The question has no answer any more: back to the review queue.
+      return groupId
+        ? updateGroup(retired, groupId, (g) =>
+            g.review_status === "approved" ? { ...g, review_status: "needs_review" } : g,
+          )
+        : retired;
+    }
     case "rechecked":
       return updateVerified(state, action.id, (a) => ({
         ...a,

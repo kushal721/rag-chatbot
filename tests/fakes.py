@@ -48,7 +48,14 @@ from app.repo.review import (
     RecheckItem,
 )
 from app.repo.settings import Json
-from app.repo.verified import NewVerifiedAnswer, NotActiveError, VerifiedAnswer, VerifiedMatch
+from app.repo.verified import (
+    NewVerifiedAnswer,
+    NotActiveError,
+    Revision,
+    VerifiedAnswer,
+    VerifiedMatch,
+)
+from app.repo.verified import Status as VerifiedStatus
 
 KATHMANDU = timezone(timedelta(hours=5, minutes=45))
 
@@ -415,13 +422,89 @@ class FakeLiveDataRepo:
         self.datasets[dataset] = dataclasses.replace(self.datasets[dataset], updated_at=now)
 
 
+@dataclass
+class FakeEvalCase:
+    question: str
+    category: str
+    live_checks: list[dict[str, str]]
+    verified_answer_id: uuid.UUID
+    expected_outcome: str = "answer"
+    active: bool = True
+
+
 class FakeVerifiedAnswersRepo:
-    """In-memory verified answers with embeddings; similarity is exact cosine."""
+    """In-memory verified answers with embeddings; similarity is exact cosine. FakeRepo links
+    `groups` and `eval_cases` for the side effects of revise and retire."""
 
     def __init__(self, clock: FixedClock | None = None) -> None:
         self.clock = clock or FixedClock()
         self.answers: dict[uuid.UUID, VerifiedAnswer] = {}
         self.embeddings: dict[uuid.UUID, list[float]] = {}
+        self.groups: dict[uuid.UUID, QuestionGroup] = {}
+        self.eval_cases: list[FakeEvalCase] = []
+
+    async def list_answers(
+        self, status: VerifiedStatus | None, *, limit: int, offset: int
+    ) -> tuple[list[VerifiedAnswer], int]:
+        chosen = [a for a in self.answers.values() if status is None or a.status == status]
+        chosen.sort(key=lambda a: str(a.id))
+        chosen.sort(key=lambda a: a.approved_at, reverse=True)
+        chosen.sort(key=lambda a: not a.needs_recheck)
+        return chosen[offset : offset + limit], len(chosen)
+
+    async def revise(self, previous_id: uuid.UUID, edit: Revision) -> VerifiedAnswer:
+        previous = self.answers.get(previous_id)
+        if previous is None or previous.status != "active":
+            raise NotActiveError(str(previous_id))
+        self.answers[previous_id] = dataclasses.replace(previous, status="superseded")
+        new = self._insert(
+            NewVerifiedAnswer(
+                question=edit.question,
+                answer_template=edit.answer_template,
+                embedding=self.embeddings[previous_id]
+                if edit.embedding is None
+                else list(edit.embedding),
+                group_id=previous.group_id,
+                related_document_ids=previous.related_document_ids,
+                review_by=edit.review_by,
+                approved_by=edit.approved_by,
+            ),
+            previous.version + 1,
+            previous_id,
+        )
+        for gid, g in self.groups.items():
+            if g.verified_answer_id == previous_id:
+                self.groups[gid] = dataclasses.replace(g, verified_answer_id=new.id)
+        for case in self.eval_cases:
+            if case.verified_answer_id == previous_id:
+                case.verified_answer_id = new.id
+                case.question = edit.question
+                case.live_checks = [dict(c) for c in edit.live_checks]
+        return new
+
+    async def retire(self, answer_id: uuid.UUID) -> VerifiedAnswer:
+        answer = self.answers.get(answer_id)
+        if answer is None or answer.status != "active":
+            raise NotActiveError(str(answer_id))
+        retired = self.answers[answer_id] = dataclasses.replace(answer, status="retired")
+        g = self.groups.get(answer.group_id) if answer.group_id else None
+        if g is not None and g.review_status == "approved":
+            self.groups[g.id] = dataclasses.replace(g, review_status="needs_review")
+        for case in self.eval_cases:
+            if case.verified_answer_id == answer_id:
+                case.active = False
+        return retired
+
+    async def mark_rechecked(
+        self, answer_id: uuid.UUID, *, review_by: date | None
+    ) -> VerifiedAnswer:
+        answer = self.answers.get(answer_id)
+        if answer is None or answer.status != "active":
+            raise NotActiveError(str(answer_id))
+        self.answers[answer_id] = dataclasses.replace(
+            answer, needs_recheck=False, recheck_reason=None, review_by=review_by
+        )
+        return self.answers[answer_id]
 
     async def search(
         self, embedding: Sequence[float], *, today: date, limit: int
@@ -629,7 +712,7 @@ class FakeReviewRepo:
         self.groups_repo: FakeQuestionGroupsRepo | None = None
         self.log: FakeQuestionLogRepo | None = None
         self.verified: FakeVerifiedAnswersRepo | None = None
-        self.eval_cases: list[tuple[NewEvalCase, uuid.UUID]] = []
+        self.eval_cases: list[FakeEvalCase] = []
 
     def _groups(self) -> dict[uuid.UUID, QuestionGroup]:
         assert self.groups_repo is not None
@@ -754,7 +837,15 @@ class FakeReviewRepo:
         self._groups()[group_id] = dataclasses.replace(
             g, review_status="approved", verified_answer_id=created.id, flags=flags
         )
-        self.eval_cases.append((case, created.id))
+        self.eval_cases.append(
+            FakeEvalCase(
+                case.question,
+                case.category,
+                [dict(c) for c in case.live_checks],
+                created.id,
+                case.expected_outcome,
+            )
+        )
         return created.id
 
     async def mark_out_of_scope(self, group_id: uuid.UUID, note: str | None) -> bool:
@@ -796,3 +887,5 @@ class FakeRepo(Repos):
         self.review.groups_repo = self.question_groups
         self.review.log = self.question_log
         self.review.verified = self.verified
+        self.verified.groups = self.question_groups.groups
+        self.verified.eval_cases = self.review.eval_cases
