@@ -78,7 +78,8 @@ export function Footer() {
       <div className="container site-footer__legal">
         <p>
           {business.name} is a fictional company. This site demonstrates a document Q&amp;A
-          chatbot; nothing here is travel advice.
+          chatbot; nothing here is travel advice.{" "}
+          <Link to="/admin">See the owner's side (view-only demo)</Link>.
         </p>
       </div>
     </footer>

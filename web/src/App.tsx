@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { AdminApp } from "./admin/AdminApp";
 import { ChatProvider } from "./chat/ChatProvider";
 import { Layout } from "./components/Layout";
 import { findTrek } from "./content/treks";
@@ -34,15 +35,24 @@ function FocusOnNavigate() {
   return null;
 }
 
+function Site() {
+  const { path } = useRouter();
+  // The admin side has its own layout and no chat widget.
+  if (path === "/admin" || path.startsWith("/admin/")) return <AdminApp />;
+  return (
+    <ChatProvider>
+      <FocusOnNavigate />
+      <Layout>
+        <Page />
+      </Layout>
+    </ChatProvider>
+  );
+}
+
 export function App() {
   return (
     <RouterProvider>
-      <ChatProvider>
-        <FocusOnNavigate />
-        <Layout>
-          <Page />
-        </Layout>
-      </ChatProvider>
+      <Site />
     </RouterProvider>
   );
 }
