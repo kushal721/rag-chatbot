@@ -2,20 +2,96 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
+import type { GroupOut } from "./api";
 import { AdminSessionProvider, tokenExpiry } from "./session";
-import { AdminStoreProvider, EditError, reviewList, useAdminStore } from "./store";
+import { AdminStoreProvider, EditError, initialState, reduce, reviewList, useAdminStore } from "./store";
 
 const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 const tokenExpiringIn = (seconds: number) => `${b64({ v: 1, sub: "admin", exp: Math.floor(Date.now() / 1000) + seconds })}.sig`;
 
 let loginResponse: () => Response;
+let api: FakeApi;
+
+/** The review endpoints of docs/api.md, in memory. */
+class FakeApi {
+  calls: { method: string; path: string; body: unknown }[] = [];
+  approveReplies: Response[] = [];
+  groups: GroupOut[] = [
+    {
+      id: "11111111-1111-4111-8111-111111111111",
+      canonical_question: "How much is the Langtang trek?",
+      topic: null,
+      ask_count: 4,
+      first_asked: "2027-01-02T03:00:00Z",
+      last_asked: "2027-01-08T03:00:00Z",
+      review_status: "needs_review",
+      flags: [],
+      admin_note: null,
+      verified_answer_id: null,
+      latest: {
+        asked_at: "2027-01-08T03:00:00Z",
+        answer: "The Langtang trek costs USD 690 [D1].",
+        outcome: "fallback",
+        llm_confidence: 100,
+        confidence: 40,
+        reason: "From the price list.",
+        checks: [{ name: "SC-3 live data", passed: false, cap: 40, detail: "USD 690 not used from live data" }],
+        sources: [{ id: "D1", kind: "document", title: "Langtang Valley Trek", page_from: 2 }],
+        live_facts_used: [],
+        fallback_reason: "low_confidence",
+        model: "fake",
+        stale: false,
+      },
+      recent_questions: [
+        { asked_at: "2027-01-08T03:00:00Z", question: "langtang price? mail me at [email]", outcome: "fallback", confidence: 40 },
+      ],
+    },
+  ];
+
+  handle(method: string, path: string, body: unknown): Response {
+    this.calls.push({ method, path, body });
+    const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+    const review = /^\/admin\/review\?list=(\w+)&page=(\d+)$/.exec(path);
+    if (review) {
+      const items =
+        review[1] === "unanswered"
+          ? this.groups
+              .filter((g) => g.review_status === "needs_review")
+              .map((g) => ({ ...g, latest_confidence: g.latest?.confidence ?? null, latest_outcome: g.latest?.outcome ?? null, fallback_reason: g.latest?.fallback_reason ?? null }))
+          : [];
+      return json({ list: review[1], page: Number(review[2]), page_size: 20, total: items.length, items });
+    }
+    const group = /^\/admin\/groups\/([\w-]+)(?:\/([\w-]+))?$/.exec(path);
+    const found = this.groups.find((g) => g.id === group?.[1]);
+    if (group && !found) return json({ detail: "No such question group." }, 404);
+    if (group && found && method === "GET") return json(found);
+    if (group && found && group[2] === "approve") {
+      const reply = this.approveReplies.shift();
+      if (reply) return reply;
+      const template = (body as { answer_template?: string }).answer_template ?? "converted";
+      Object.assign(found, { review_status: "approved", verified_answer_id: "v1" });
+      return json({ verified_answer_id: "v1", version: 1, answer_template: template, converted: [] });
+    }
+    if (group && found && group[2] === "out-of-scope") {
+      Object.assign(found, { review_status: "out_of_scope", admin_note: (body as { note: string | null }).note });
+      return json(found);
+    }
+    return json({ detail: "Not Found" }, 404);
+  }
+}
 
 beforeEach(() => {
+  api = new FakeApi();
   loginResponse = () => new Response(JSON.stringify({ token: tokenExpiringIn(3600) }), { status: 200 });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) => {
-      if (String(url).endsWith("/admin/login")) return loginResponse();
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url).replace(/^https?:\/\/[^/]+/, "");
+      if (path === "/admin/login") return loginResponse();
+      if (path.startsWith("/admin/")) {
+        expect(new Headers(init?.headers).get("Authorization")).toMatch(/^Bearer /);
+        return api.handle(init?.method ?? "GET", path, init?.body ? JSON.parse(String(init.body)) : null);
+      }
       return new Response("[]", { status: 200 }); // e.g. /suggestions
     }),
   );
@@ -45,9 +121,9 @@ describe("view-only demo (signed out)", () => {
     expect(screen.queryByRole("button", { name: "Chat with us" })).not.toBeInTheDocument();
   });
 
-  it("lists unanswered questions most asked first", () => {
+  it("lists unanswered questions most asked first", async () => {
     visit("/admin/review");
-    const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
+    const rows = within(await screen.findByRole("table")).getAllByRole("row").slice(1);
     const asks = rows.map((r) => Number(within(r).getByText(/\d+×/).textContent!.replace("×", "")));
     expect(asks).toEqual([...asks].sort((a, b) => b - a));
     expect(rows[0]).toHaveTextContent("Can I fly a drone");
@@ -56,7 +132,7 @@ describe("view-only demo (signed out)", () => {
   it("disables every edit control", async () => {
     const user = userEvent.setup();
     visit("/admin/groups/g-abc-price");
-    expect(screen.getByText(/SC-3 live data/)).toBeInTheDocument();
+    expect(await screen.findByText(/SC-3 live data/)).toBeInTheDocument();
     for (const name of ["Approve answer", "Out of scope", "Docs missing info"]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     }
@@ -66,14 +142,14 @@ describe("view-only demo (signed out)", () => {
     expect(screen.getByRole("button", { name: "Add row" })).toBeDisabled();
   });
 
-  it("shows masked questions only", () => {
+  it("shows masked questions only", async () => {
     visit("/admin/groups/g-itinerary-mail");
-    expect(screen.getByText(/\[email\].*\[phone\]/)).toBeInTheDocument();
+    expect(await screen.findByText(/\[email\].*\[phone\]/)).toBeInTheDocument();
   });
 
   it("re-check lists verified answers with missing live data or a past review date", async () => {
     visit("/admin/review/recheck");
-    const table = screen.getByRole("table");
+    const table = await screen.findByRole("table");
     expect(within(table).getByText(/departures langtang-2027-03-28 was deleted/)).toBeInTheDocument();
     expect(within(table).getByText(/review date 2026-11-30 passed/)).toBeInTheDocument();
   });
@@ -128,32 +204,94 @@ describe("signing in", () => {
 });
 
 describe("signed in", () => {
-  it("approving creates verified answer v1 and empties the item from the queue", async () => {
+  it("shows real questions from the API and approves the draft as it is", async () => {
     const user = userEvent.setup();
-    visit("/admin/groups/g-wifi");
+    visit("/admin");
     await signIn(user);
+    const table = await screen.findByRole("table");
+    expect(within(table).queryByText(/fly a drone/)).not.toBeInTheDocument(); // no sample data
+    await user.click(within(table).getByRole("link", { name: "How much is the Langtang trek?" }));
+
+    expect(await screen.findByText("langtang price? mail me at [email]")).toBeInTheDocument();
+    expect(screen.getByText(/USD 690 not used from live data/)).toBeInTheDocument();
+    expect(screen.getByText("Langtang Valley Trek")).toBeInTheDocument();
+    expect(screen.getByLabelText("Answer to approve")).toHaveValue("The Langtang trek costs USD 690.");
+
     await user.click(screen.getByRole("button", { name: "Approve answer" }));
     expect(await screen.findByRole("heading", { name: "Approved" })).toBeInTheDocument();
-    await user.click(screen.getByRole("link", { name: "Open the verified answer" }));
-    expect(screen.getByText("version 1")).toBeInTheDocument();
-    await user.click(screen.getByRole("link", { name: "Review queue" }));
-    expect(screen.queryByText(/wifi and phone charging/)).not.toBeInTheDocument();
+    const approve = api.calls.find((c) => c.path.endsWith("/approve"))!;
+    expect(approve.body).toEqual({ review_by: null }); // unchanged draft: the API converts it
+
+    await user.click(within(screen.getByRole("navigation", { name: "Admin" })).getByRole("link", { name: "Review queue" }));
+    expect(await screen.findByText("All caught up.")).toBeInTheDocument();
   });
 
-  it("refuses an answer with a literal price and suggests a placeholder", async () => {
+  it("shows the API's literal-value issues and applies a suggested placeholder", async () => {
+    api.approveReplies.push(
+      new Response(
+        JSON.stringify({
+          error: "literal_live_values",
+          items: [
+            { text: "USD 700", start: 9, end: 16, kind: "money", suggestion: null, message: "money written out; live values must be placeholders" },
+            { text: "8", start: 26, end: 27, kind: "live_value", suggestion: "{trek_prices.days:langtang}", message: "equals a current live value; use a placeholder" },
+          ],
+        }),
+        { status: 422 },
+      ),
+    );
     const user = userEvent.setup();
-    visit("/admin/groups/g-abc-price");
+    visit(`/admin/groups/${api.groups[0]!.id}`);
     await signIn(user);
-    await user.click(screen.getByRole("button", { name: "Approve answer" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("USD 900");
-    expect(screen.getByRole("alert")).toHaveTextContent("{trek_prices.price_usd:abc|usd}");
-
-    const box = screen.getByLabelText("Answer to approve");
+    const box = await screen.findByLabelText("Answer to approve");
     await user.clear(box);
-    await user.type(box, "It costs {{trek_prices.price_usd:abc|usd} per person.");
-    expect(screen.getByText("It costs USD 950 per person.")).toBeInTheDocument();
+    await user.type(box, "It costs USD 700 and takes 8 days.");
+    await user.click(screen.getByRole("button", { name: "Approve answer" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("USD 700");
+    expect(alert).toHaveTextContent("Remove it, or write a placeholder.");
+    await user.click(within(alert).getByRole("button", { name: "Use {trek_prices.days:langtang}" }));
+    expect(box).toHaveValue("It costs USD 700 and takes {trek_prices.days:langtang} days.");
+
+    await user.clear(box);
+    await user.type(box, "Ask us for the price; it takes {{trek_prices.days:langtang} days.");
     await user.click(screen.getByRole("button", { name: "Approve answer" }));
     expect(await screen.findByRole("heading", { name: "Approved" })).toBeInTheDocument();
+    expect(api.calls.filter((c) => c.path.endsWith("/approve")).at(-1)!.body).toEqual({
+      answer_template: "Ask us for the price; it takes {trek_prices.days:langtang} days.",
+      review_by: null,
+    });
+  });
+
+  it("marks a question out of scope with a note", async () => {
+    const user = userEvent.setup();
+    visit(`/admin/groups/${api.groups[0]!.id}`);
+    await signIn(user);
+    await user.type(await screen.findByLabelText(/^Note/), "Not offered");
+    await user.click(screen.getByRole("button", { name: "Out of scope" }));
+    expect(await screen.findByText("Out of scope", { selector: ".pill" })).toBeInTheDocument();
+    expect(api.calls.at(-2)).toMatchObject({ method: "POST", body: { note: "Not offered" } });
+  });
+
+  it("an expired session on the server signs out", async () => {
+    const user = userEvent.setup();
+    visit("/admin");
+    await signIn(user);
+    await screen.findByRole("table");
+    vi.spyOn(api, "handle").mockReturnValue(new Response("{}", { status: 401 }));
+    await user.click(screen.getByRole("link", { name: /Thumbs down/ }));
+    expect(await screen.findByText(/View-only demo\./)).toBeInTheDocument();
+    expect(sessionStorage.getItem("yrt.admin.token")).toBeNull();
+  });
+
+  it("docs missing in the demo keeps the question in the queue", async () => {
+    // Signed out, the store refuses; the rule itself is the reducer's.
+    const state = initialState();
+    const next = reduce(state, { type: "docs_missing", groupId: "g-drone", note: "Add a drone policy." });
+    const drone = next.groups.find((g) => g.id === "g-drone")!;
+    expect(drone.review_status).toBe("needs_review");
+    expect(drone.flags).toContain("docs_missing");
+    expect(reviewList(next, "unanswered").map((g) => g.id)).toContain("g-drone");
   });
 
   it("editing a verified answer adds a version and supersedes the old one", async () => {

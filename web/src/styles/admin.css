@@ -597,3 +597,17 @@ del {
 .admin .breadcrumb a {
   color: var(--navy);
 }
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+
+.issues ul {
+  margin: 0 0 0.8rem;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.3rem;
+}

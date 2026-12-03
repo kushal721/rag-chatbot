@@ -37,6 +37,16 @@ from app.repo.live_data import (
 from app.repo.question_groups import GroupCandidate, LatestAnswer, QuestionGroup, ReviewStatus
 from app.repo.question_log import SHOWN_OUTCOMES, FeedbackTarget, NewLogEntry
 from app.repo.retrieval import ChunkHit
+from app.repo.review import (
+    AlreadyApprovedError,
+    AskedQuestion,
+    GroupDetail,
+    GroupList,
+    LogDetail,
+    NewEvalCase,
+    QueueItem,
+    RecheckItem,
+)
 from app.repo.settings import Json
 from app.repo.verified import NewVerifiedAnswer, NotActiveError, VerifiedAnswer, VerifiedMatch
 
@@ -611,6 +621,163 @@ class FakeQuestionGroupsRepo:
         self.groups[group_id] = dataclasses.replace(g, review_status="needs_review", flags=flags)
 
 
+class FakeReviewRepo:
+    """Review lists and actions over the fake groups, log and verified answers (FakeRepo
+    links them). `eval_cases` records what approval creates."""
+
+    def __init__(self) -> None:
+        self.groups_repo: FakeQuestionGroupsRepo | None = None
+        self.log: FakeQuestionLogRepo | None = None
+        self.verified: FakeVerifiedAnswersRepo | None = None
+        self.eval_cases: list[tuple[NewEvalCase, uuid.UUID]] = []
+
+    def _groups(self) -> dict[uuid.UUID, QuestionGroup]:
+        assert self.groups_repo is not None
+        return self.groups_repo.groups
+
+    def _log(self, log_id: int | None) -> NewLogEntry | None:
+        assert self.log is not None
+        return None if log_id is None else self.log.entries.get(log_id)
+
+    def _item(self, g: QuestionGroup) -> QueueItem:
+        entry = self._log(g.latest_log_id)
+        return QueueItem(
+            g.id,
+            g.canonical_question,
+            g.topic,
+            g.ask_count,
+            g.first_asked,
+            g.last_asked,
+            g.review_status,
+            g.flags,
+            g.admin_note,
+            g.latest_confidence,
+            g.latest_outcome,
+            None if entry is None else entry.fallback_reason,
+        )
+
+    async def groups(
+        self, which: GroupList, *, limit: int, offset: int
+    ) -> tuple[list[QueueItem], int]:
+        groups = list(self._groups().values())
+        if which == "unanswered":
+            chosen = [
+                g
+                for g in groups
+                if g.review_status == "needs_review"
+                and g.latest_confidence is not None
+                and g.latest_confidence < 100
+            ]
+            chosen.sort(key=lambda g: (-g.ask_count, -g.last_asked.timestamp(), str(g.id)))
+        else:
+            chosen = [g for g in groups if "thumbs_down" in g.flags]
+            chosen.sort(key=lambda g: (-g.last_asked.timestamp(), str(g.id)))
+        return [self._item(g) for g in chosen[offset : offset + limit]], len(chosen)
+
+    async def recheck(
+        self, *, today: date, limit: int, offset: int
+    ) -> tuple[list[RecheckItem], int]:
+        assert self.verified is not None
+        chosen = [
+            a
+            for a in self.verified.answers.values()
+            if a.status == "active"
+            and (a.needs_recheck or (a.review_by is not None and a.review_by < today))
+        ]
+        chosen.sort(key=lambda a: (not a.needs_recheck, a.review_by or date.max, a.approved_at))
+        items = [
+            RecheckItem(
+                a.id,
+                a.question,
+                a.version,
+                a.group_id,
+                a.needs_recheck,
+                a.recheck_reason,
+                a.review_by,
+            )
+            for a in chosen[offset : offset + limit]
+        ]
+        return items, len(chosen)
+
+    async def group_detail(self, group_id: uuid.UUID, *, recent: int) -> GroupDetail | None:
+        assert self.log is not None
+        g = self._groups().get(group_id)
+        if g is None:
+            return None
+        entry = self._log(g.latest_log_id)
+        latest = None
+        if entry is not None:
+            latest = LogDetail(
+                entry.created_at,
+                entry.outcome,
+                entry.llm_confidence,
+                entry.final_confidence,
+                entry.checks if isinstance(entry.checks, dict) else None,
+                entry.draft_answer,
+                entry.answer_shown,
+                [s for s in entry.sources if isinstance(s, dict)]
+                if isinstance(entry.sources, list)
+                else [],
+                tuple(entry.live_facts_used),
+                entry.fallback_reason,
+                entry.model,
+            )
+        asked = sorted(
+            (
+                (e.created_at, log_id, e)
+                for log_id, e in self.log.entries.items()
+                if self.log.group_ids.get(log_id) == group_id
+            ),
+            key=lambda t: (t[0], t[1]),
+            reverse=True,
+        )[:recent]
+        recent_questions = [
+            AskedQuestion(e.created_at, e.question_masked, e.outcome, e.final_confidence)
+            for _, _, e in asked
+        ]
+        return GroupDetail(g, latest, recent_questions)
+
+    async def approve(
+        self, group_id: uuid.UUID, answer: NewVerifiedAnswer, case: NewEvalCase
+    ) -> uuid.UUID | None:
+        assert self.groups_repo is not None and self.verified is not None
+        g = self._groups().get(group_id)
+        if g is None:
+            return None
+        if self.groups_repo._has_active_verified(group_id):
+            raise AlreadyApprovedError(str(group_id))
+        embedding = self.groups_repo.embeddings.get(group_id) or [0.0]
+        created = await self.verified.create(
+            dataclasses.replace(answer, group_id=group_id, embedding=embedding)
+        )
+        flags = tuple(f for f in g.flags if f not in ("thumbs_down", "docs_missing"))
+        self._groups()[group_id] = dataclasses.replace(
+            g, review_status="approved", verified_answer_id=created.id, flags=flags
+        )
+        self.eval_cases.append((case, created.id))
+        return created.id
+
+    async def mark_out_of_scope(self, group_id: uuid.UUID, note: str | None) -> bool:
+        g = self._groups().get(group_id)
+        if g is None:
+            return False
+        flags = tuple(f for f in g.flags if f != "thumbs_down")
+        self._groups()[group_id] = dataclasses.replace(
+            g, review_status="out_of_scope", admin_note=note, flags=flags
+        )
+        return True
+
+    async def mark_docs_missing(self, group_id: uuid.UUID, note: str) -> bool:
+        g = self._groups().get(group_id)
+        if g is None:
+            return False
+        flags = tuple(f for f in g.flags if f not in ("thumbs_down", "docs_missing"))
+        self._groups()[group_id] = dataclasses.replace(
+            g, review_status="needs_review", admin_note=note, flags=(*flags, "docs_missing")
+        )
+        return True
+
+
 @dataclass(frozen=True)
 class FakeRepo(Repos):
     settings: FakeSettingsRepo = field(default_factory=FakeSettingsRepo)
@@ -620,8 +787,12 @@ class FakeRepo(Repos):
     live_data: FakeLiveDataRepo = field(default_factory=FakeLiveDataRepo)
     verified: FakeVerifiedAnswersRepo = field(default_factory=FakeVerifiedAnswersRepo)
     question_groups: FakeQuestionGroupsRepo = field(default_factory=FakeQuestionGroupsRepo)
+    review: FakeReviewRepo = field(default_factory=FakeReviewRepo)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "retrieval", FakeRetrievalRepo(self.documents))
         if self.question_groups.verified is None:
             self.question_groups.verified = self.verified
+        self.review.groups_repo = self.question_groups
+        self.review.log = self.question_log
+        self.review.verified = self.verified

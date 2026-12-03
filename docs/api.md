@@ -45,16 +45,18 @@ Starter questions for the chat UI: the most-asked approved groups first, then `s
 
 ## Admin — `Authorization: Bearer <admin token>`
 
+Review actions clear the group's `thumbs_down` flag (a reviewer has looked at it); approving also clears `docs_missing`. Admin routes that need the database answer `503` without one.
+
 Every admin route except login answers `401` with `WWW-Authenticate: Bearer` when the token is missing, invalid or expired, and `503` when admin isn't configured. The token is HMAC-signed with `ADMIN_TOKEN_SECRET` (rotate it to sign everyone out). Failed logins are counted per client in memory (one instance; a restart clears them) and logged with the client hash only, never the IP or the password tried.
 
 | Method & path | Purpose |
 |---|---|
 | `POST /admin/login` `{password}` | → `{token}` (signed, `ADMIN_TOKEN_HOURS` validity); `401` wrong password; `429` + `Retry-After` (seconds) after `ADMIN_LOGIN_MAX_ATTEMPTS` failures in `ADMIN_LOGIN_WINDOW_MINUTES`, even with the right password; `503` when `ADMIN_PASSWORD` / `ADMIN_TOKEN_SECRET` aren't set |
-| `GET /admin/review?list=unanswered\|thumbs_down\|recheck&page=1` | Review queue (unanswered sorted by `ask_count` desc) |
-| `GET /admin/groups/{id}` | Group detail: canonical question, ask count, latest answer + confidence + checks + reason + sources, recent questions in the group |
-| `POST /admin/groups/{id}/approve` `{answer_template?, review_by?}` | Approve draft (or edited text) → verified answer v1 + eval case. Live values in a draft are converted to placeholders automatically; any literal price/fee/date/seat/discount left → `422` (see below) |
-| `POST /admin/groups/{id}/out-of-scope` `{note?}` | Mark out of scope |
-| `POST /admin/groups/{id}/docs-missing` `{note}` | Mark docs missing info |
+| `GET /admin/review?list=unanswered\|thumbs_down\|recheck&page=1` | Review queue, 20 per page: `{list, page, page_size, total, items}`. Unanswered: `ask_count` desc, then `last_asked` desc; thumbs down: newest first; recheck: active verified answers with `needs_recheck` or `review_by` passed (`{verified_answer_id, question, version, group_id, reason, review_by}`) |
+| `GET /admin/groups/{id}` | Group detail: canonical question, ask count, status, flags, note, `latest` (answer = draft or shown, `llm_confidence`, final `confidence`, `reason`, `checks`, logged `sources`, `live_facts_used`, `fallback_reason`, `model`, `stale`), the 20 most recent questions in the group (masked); `404` unknown |
+| `POST /admin/groups/{id}/approve` `{answer_template?, review_by?}` | Approve the draft (citation markers removed) or the edited text → `{verified_answer_id, version: 1, answer_template, converted: [{literal, placeholder}]}`; verified answer v1 (embedding of the canonical question), group `approved`, eval case (`verified`, `answer`, a live check per placeholder). Live values in an unedited draft are converted to placeholders automatically; any literal price/fee/date/seat/discount left, or a placeholder that doesn't resolve → `422` (see below). No draft and no text → `422`; already has an active verified answer → `409` |
+| `POST /admin/groups/{id}/out-of-scope` `{note?}` | Mark out of scope → the group detail |
+| `POST /admin/groups/{id}/docs-missing` `{note}` | Mark docs missing info: stays `needs_review`, flag `docs_missing`, note (required) → the group detail |
 | `PATCH /admin/groups/{id}` `{canonical_question?, topic?}` | Edit canonical text / topic |
 | `GET /admin/verified?status=active` | Verified answers list |
 | `GET /admin/verified/{id}/history` | All versions |
@@ -87,7 +89,8 @@ Template validation error (`answer-pipeline.md` §6):
 // 422
 { "error": "literal_live_values",
   "items": [ { "text": "USD 950", "start": 34, "end": 41, "kind": "money",
-               "suggestion": "{trek_prices.price_usd:abc|usd}" } ] }
+               "suggestion": "{trek_prices.price_usd:abc|usd}",
+               "message": "money written out; live values must be placeholders" } ] }
 ```
 
 ## Internal — `Authorization: Bearer <CRON_SECRET>`

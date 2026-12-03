@@ -59,6 +59,7 @@ app/
     fallback.py          # fallback + clarification messages, suggestions
     logging.py           # question_log + question_groups upsert
     limits.py            # daily question limits per session / client
+    review.py            # review actions: approve (template prep + validation), eval case
   ingest/
     parse.py             # PDF/MD/TXT -> text with page numbers
     chunk.py             # heading-aware chunking (keeps tables/lists together)

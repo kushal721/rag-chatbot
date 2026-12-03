@@ -1,0 +1,163 @@
+/** Calls to /admin/* with the admin token (docs/api.md). */
+import { API_URL } from "../chat/api";
+import type { CheckResult, GroupSource, QuestionGroup, ReviewList } from "./types";
+
+export class AdminApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly body: unknown = null,
+  ) {
+    super(message);
+  }
+}
+
+/** A literal live value the API refused in an answer template (422 literal_live_values). */
+export interface TemplateIssue {
+  text: string;
+  start: number;
+  end: number;
+  kind: string;
+  suggestion: string | null;
+  message: string;
+}
+
+export class TemplateIssuesError extends Error {
+  constructor(readonly issues: TemplateIssue[]) {
+    super("The answer has live values written as text.");
+  }
+}
+
+function detail(body: unknown, status: number): string {
+  if (body && typeof body === "object" && "detail" in body) {
+    const d = (body as { detail: unknown }).detail;
+    if (typeof d === "string") return d;
+    if (Array.isArray(d)) return "The request wasn't valid.";
+  }
+  return status === 503 ? "The server isn't set up for this yet." : `Request failed (${status}).`;
+}
+
+export async function adminFetch<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...init.headers },
+    });
+  } catch {
+    throw new AdminApiError(0, "Can't reach the server. Is the API running?");
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (response.ok) return body as T;
+  if (response.status === 422 && body && typeof body === "object" && (body as { error?: string }).error === "literal_live_values") {
+    throw new TemplateIssuesError((body as { items: TemplateIssue[] }).items);
+  }
+  if (response.status === 401) throw new AdminApiError(401, "Your session has expired. Sign in again.");
+  throw new AdminApiError(response.status, detail(body, response.status), body);
+}
+
+// --- Shapes of the API responses --------------------------------------------------------------
+
+export interface QueueItemOut {
+  id: string;
+  canonical_question: string;
+  topic: string | null;
+  ask_count: number;
+  first_asked: string;
+  last_asked: string;
+  review_status: string;
+  flags: string[];
+  admin_note: string | null;
+  latest_confidence: number | null;
+  latest_outcome: string | null;
+  fallback_reason: string | null;
+}
+
+export interface RecheckItemOut {
+  verified_answer_id: string;
+  question: string;
+  version: number;
+  group_id: string | null;
+  reason: string;
+  review_by: string | null;
+}
+
+export interface ReviewPage<T> {
+  list: ReviewList;
+  page: number;
+  page_size: number;
+  total: number;
+  items: T[];
+}
+
+interface LatestOut {
+  asked_at: string;
+  answer: string | null;
+  outcome: string;
+  llm_confidence: number | null;
+  confidence: number | null;
+  reason: string | null;
+  checks: CheckResult[];
+  sources: Record<string, unknown>[];
+  live_facts_used: string[];
+  fallback_reason: string | null;
+  model: string | null;
+  stale: boolean;
+}
+
+export interface GroupOut {
+  id: string;
+  canonical_question: string;
+  topic: string | null;
+  ask_count: number;
+  first_asked: string;
+  last_asked: string;
+  review_status: QuestionGroup["review_status"];
+  flags: string[];
+  admin_note: string | null;
+  verified_answer_id: string | null;
+  latest: LatestOut | null;
+  recent_questions: { asked_at: string; question: string; outcome: string; confidence: number | null }[];
+}
+
+export interface ApproveOut {
+  verified_answer_id: string;
+  version: number;
+  answer_template: string;
+  converted: { literal: string; placeholder: string }[];
+}
+
+/** A logged source ({id, kind, title, page_from, dataset, key, ...}) as the page shows it. */
+export function sourceFromLog(s: Record<string, unknown>): GroupSource {
+  const kind = s.kind === "verified" || s.kind === "live" ? s.kind : "document";
+  const label =
+    kind === "document"
+      ? String(s.title ?? "Document")
+      : kind === "verified"
+        ? "Verified answer"
+        : `Live data: ${String(s.dataset ?? "")} ${String(s.key ?? "")}`.trim();
+  return { kind, label, ...(typeof s.page_from === "number" ? { page: s.page_from } : {}) };
+}
+
+export function groupFromApi(g: GroupOut): QuestionGroup {
+  return {
+    id: g.id,
+    canonical_question: g.canonical_question,
+    topic: g.topic,
+    ask_count: g.ask_count,
+    first_asked: g.first_asked,
+    last_asked: g.last_asked,
+    review_status: g.review_status,
+    flags: g.flags,
+    admin_note: g.admin_note,
+    latest_outcome: g.latest?.outcome ?? "",
+    latest_confidence: g.latest?.confidence ?? null,
+    latest_answer: g.latest?.answer ?? null,
+    reason: g.latest?.reason ?? null,
+    fallback_reason: g.latest?.fallback_reason ?? null,
+    checks: g.latest?.checks ?? [],
+    sources: (g.latest?.sources ?? []).map(sourceFromLog),
+    recent_questions: g.recent_questions,
+    verified_answer_id: g.verified_answer_id,
+  };
+}

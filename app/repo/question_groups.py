@@ -99,7 +99,7 @@ class QuestionGroupsRepo(Protocol):
         ...
 
 
-def _group(row: Mapping[str, Any]) -> QuestionGroup:
+def group_from_row(row: Mapping[str, Any]) -> QuestionGroup:
     return QuestionGroup(
         id=row["id"],
         canonical_question=row["canonical_question"],
@@ -246,7 +246,7 @@ class PgQuestionGroupsRepo:
                 (group_id,),
             )
             row = await cur.fetchone()
-        return None if row is None else _group(row)
+        return None if row is None else group_from_row(row)
 
     async def flag_thumbs_down(self, group_id: uuid.UUID) -> None:
         async with self._pool.connection() as conn:

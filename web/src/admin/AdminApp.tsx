@@ -48,8 +48,9 @@ function ModeBanner() {
     return (
       <div className="mode mode--edit" role="status">
         <p>
-          <strong>Signed in.</strong> You can edit. Until the admin API is connected (#22–#26),
-          changes apply to the sample data in this tab and reset on reload.
+          <strong>Signed in.</strong> The review queue shows real questions and your
+          actions are saved. Verified answers, live data and documents still show sample data
+          until their APIs are connected (#23–#26); changes there stay in this tab.
         </p>
         <button type="button" className="button button--ghost button--small" onClick={signOut}>
           Sign out

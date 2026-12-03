@@ -125,9 +125,9 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #22 feat: review queue and actions
 `type:feature` `area:admin` `priority:must` · FR-10, FR-11
-- [ ] Three lists per `answer-pipeline.md` §4 (unanswered sorted by ask_count)
-- [ ] Group detail with draft, sources, checks, reason, recent questions
-- [ ] Approve / edit & approve (→ verified answer v1 + eval case; live literals auto-converted, leftovers → 422), out of scope, docs missing; tests
+- [x] Three lists per `answer-pipeline.md` §4 (unanswered sorted by ask_count)
+- [x] Group detail with draft, sources, checks, reason, recent questions
+- [x] Approve / edit & approve (→ verified answer v1 + eval case; live literals auto-converted, leftovers → 422), out of scope, docs missing; tests
 
 ### #23 feat: verified answers management API
 `type:feature` `area:admin` `priority:must` · FR-14
