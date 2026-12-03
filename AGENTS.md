@@ -31,7 +31,7 @@ Never invent requirements, thresholds or table columns. Thresholds live in `app/
 - **LLM:** Groq (OpenAI-compatible, JSON output + tool calling) default, Gemini alternative, behind `app/llm.py`
 - **Documents:** PDF (`pypdf`), Markdown, plain text
 - **Google Sheets** (optional live-data source): Sheets API via service account
-- **Frontend** (`web/`): React + Vite + TypeScript, plain CSS, two apps in one: public chat (`/`) and admin (`/admin`)
+- **Frontend** (`web/`): React + Vite + TypeScript, plain CSS, two apps in one: the public business site with a chat widget on every page (`/`, `/treks/…`, `/about`) and admin (`/admin`)
 - Quality: **ruff**, **mypy** (strict, `app/`), **pytest**, **pytest-asyncio**, **respx**
 - Hosting: Render (API), Vercel (web), GitHub Actions (CI + scheduled jobs)
 
@@ -84,7 +84,7 @@ data/
   seed/                  # live_facts seed CSVs, eval cases
 tests/
   unit/  integration/  fakes.py
-web/                     # React chat + admin
+web/                     # React site + chat widget, admin
 docs/
 ```
 

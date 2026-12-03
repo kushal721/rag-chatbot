@@ -114,7 +114,7 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #20 feat: chat UI
 `type:feature` `area:web` `priority:must` · FR-22, NFR-10
-- [ ] `web/` React + Vite + TS; chat, starter questions, sources panel (document/page/snippet, "Verified answer", live "as of"), 👍/👎, fallback with related questions, privacy notice; mobile + keyboard accessible
+- [ ] `web/` React + Vite + TS; business website (trek pages from `data/sample-docs`, no prices) with a bottom-right chat widget; chat, starter questions, sources panel (document/page/snippet, "Verified answer", live "as of"), 👍/👎, fallback with related questions, privacy notice; mobile + keyboard accessible
 - [ ] Deployed to Vercel; release v0.3.0
 
 ## v0.4 Admin

@@ -6,9 +6,9 @@ One FastAPI backend, one Postgres database (with pgvector and full-text search),
 
 ```
 ┌──────────── web/ (Vercel) ─────────────┐        ┌──────────────────── API (Render, FastAPI) ─────────────────────┐
-│  Chat  (/)        Admin (/admin)       │        │ api/chat.py ──► pipeline/answer.py                              │
-│  sources panel    review queue         │ ─────► │                   ├─ verified.py   (match + placeholders)       │
-│  👍/👎            verified answers      │        │                   ├─ retrieval.py  (vector + full-text, RRF)    │
+│  Site + chat      Admin (/admin)       │        │ api/chat.py ──► pipeline/answer.py                              │
+│  widget (/…)      review queue         │ ─────► │                   ├─ verified.py   (match + placeholders)       │
+│  sources, 👍/👎    verified answers      │        │                   ├─ retrieval.py  (vector + full-text, RRF)    │
 │  privacy notice   documents            │        │                   ├─ generate.py ──► llm.py ──► Groq / Gemini   │
 │                   live data / sheets   │        │                   │        └─ livedata/tools.py                 │
 │                   reports, insights    │        │                   ├─ safety.py     (SC-1..SC-3)                 │
