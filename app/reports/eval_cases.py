@@ -10,14 +10,17 @@ import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Any, get_args
 
 import yaml
 
+from app.livedata.seed import SeedSet
 from app.livedata.service import LiveSnapshot
 from app.pipeline.verified import Definitions, placeholders, validate_template
 from app.repo.eval_cases import EvalCaseDef, ExpectedOutcome
+from app.repo.live_data import LiveFact
 
 EXPECTED_OUTCOMES: tuple[str, ...] = get_args(ExpectedOutcome)
 
@@ -34,6 +37,8 @@ CATEGORY_MINIMUMS: Mapping[str, int] = {
     "phrasing": 5,
 }
 MINIMUM_CASES = 60
+CASES_FILE = "eval_cases.yaml"
+VERIFIED_FILE = "verified_answers.yaml"
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _CASE_KEYS = {
     "id",
@@ -109,9 +114,16 @@ def _case(entry: Any, index: int) -> EvalCaseDef:
     return case
 
 
+def _yaml(text: str) -> Any:
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise EvalFileError(f"not valid YAML: {exc}") from None
+
+
 def load_eval_cases(text: str) -> list[EvalCaseDef]:
     """Parse and validate the cases file. Raises EvalFileError."""
-    data = yaml.safe_load(text)
+    data = _yaml(text)
     if not isinstance(data, list):
         raise EvalFileError("expected a list of cases")
     cases = [_case(entry, i) for i, entry in enumerate(data, start=1)]
@@ -191,7 +203,7 @@ def _verified(entry: Any, index: int) -> VerifiedSeed:
 def load_verified_answers(text: str) -> list[VerifiedSeed]:
     """Parse the seed verified answers. Templates are checked against live data separately
     (`validate_template`), since that needs the data. Raises EvalFileError."""
-    data = yaml.safe_load(text)
+    data = _yaml(text)
     if not isinstance(data, list):
         raise EvalFileError("expected a list of verified answers")
     answers = [_verified(entry, i) for i, entry in enumerate(data, start=1)]
@@ -238,3 +250,43 @@ def seed_problems(
         *unknown_live_checks(cases, snapshot),
         *template_problems(answers, snapshot, entities, definitions),
     ]
+
+
+# --- The seed folder ---------------------------------------------------------------------------
+
+_SEEDED_AT = datetime(2000, 1, 1, tzinfo=UTC)  # templates are checked by value only
+
+
+def seed_snapshot(sets: Sequence[SeedSet]) -> LiveSnapshot:
+    """The seed live data as a snapshot, for checking live checks and templates."""
+    return {
+        s.definition.name: {
+            key: LiveFact(key, values, _SEEDED_AT, "seed") for key, values in s.rows
+        }
+        for s in sets
+    }
+
+
+def _read(path: Path) -> str:
+    if not path.is_file():
+        raise EvalFileError(f"{path} not found")
+    return path.read_text(encoding="utf-8")
+
+
+def load_eval_seed(
+    folder: Path, sets: Sequence[SeedSet], entities: Mapping[str, Sequence[str]]
+) -> tuple[list[EvalCaseDef], list[VerifiedSeed]]:
+    """Read `eval_cases.yaml` and `verified_answers.yaml` from `folder` and check them against
+    the seed live data `sets`. Raises EvalFileError listing every problem found."""
+    cases = load_eval_cases(_read(folder / CASES_FILE))
+    answers = load_verified_answers(_read(folder / VERIFIED_FILE))
+    problems = seed_problems(
+        cases,
+        answers,
+        seed_snapshot(sets),
+        entities,
+        {s.definition.name: s.definition for s in sets},
+    )
+    if problems:
+        raise EvalFileError("\n".join(["The evaluation seed has problems:", *problems]))
+    return cases, answers

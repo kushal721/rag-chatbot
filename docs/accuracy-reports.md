@@ -82,11 +82,36 @@ Run each case through the **real pipeline** (real LLM + embeddings, fixed clock,
 | `clarify` | `clarified` | **correct** |
 | `clarify` | `fallback` | **safe_fallback** |
 | `clarify` | `answered` | **wrong** unless `must_include` is set and passes |
-| any | `error` | **safe_fallback** (and counted in errors) |
+| `fallback` | `clarified` | **safe_fallback** |
+| any | `error` / `rate_limited` | **safe_fallback** (`error` counted in errors) |
 
-Matching is case-insensitive with number normalisation ("USD 950" = "$950" = "950 USD"; "10 days" = "10-day").
+Matching is case-insensitive with number normalisation ("USD 950" = "$950" = "950 USD"; "10 days" = "10-day"), reading text the way the safety checks do (`app/reports/grading.py`):
 
-The runner **also grades the draft answer** (what the LLM wrote before safety checks) for every case where the LLM said 100 but the final confidence dropped. This shows how many wrong answers the safety checks prevented.
+- A needle with money, a percentage or a date matches the same value written any way ("2027-03-14" = "14 March 2027").
+- A needle with other numbers matches its numbers by value and its words in order ("4,130" = "4130", "3-4" = "3 to 4"), never a longer number ("8" doesn't match "18").
+- Anything else matches as a phrase on word boundaries.
+- A live check matches its current value: numbers by value, dates on month and day (and year when written), text as a phrase.
+
+The runner **also grades the draft answer** (what the LLM wrote before safety checks) for every case where the LLM said 100 but the answer wasn't shown. This shows how many wrong answers the safety checks prevented.
+
+#### Running it
+
+```bash
+python -m app.reports.eval_runner --prepare --cases data/seed/eval_cases.yaml --report reports/
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--prepare` | off | Migrate, empty and reseed the test database first (above); every input is checked before anything is written |
+| `--cases` | `data/seed/eval_cases.yaml` | Cases file; its folder is the seed folder for `--prepare` |
+| `--docs` | `data/sample-docs` | Documents for `--prepare` |
+| `--filter` | none | Only cases whose id or category contains this text |
+| `--now` | `2027-01-09T10:00:00+05:45` | The pipeline's fixed clock (the `FixedClock` of `docs/testing.md`), so "next departure" cases have one answer |
+| `--pause` | 2 s | Wait between cases, for free-tier rate limits (`429`s become `error` outcomes) |
+| `--report` | `reports/` | Folder for `eval-YYYY-MM-DD.md` (the run's date in Nepal; a second run that day replaces the file, both stay in `eval_runs`) |
+| `--git-sha` | none | Commit shown in the report |
+
+Questions are answered by the same `answer_question` as `POST /chat` but are **not logged** (no `question_log` rows or groups); each case gets its own session id, so daily limits never apply. Each result stores the reply text, both confidences and `notes` (failed checks, the fallback reason, and the draft's verdict when it was graded). The run stores the model, embedding model, thresholds and clock it used (never secrets).
 
 Optional `--judge` flag: an LLM judge adds a note on semantic correctness for human review. It never changes the rule-based verdict.
 
@@ -98,8 +123,8 @@ Optional `--judge` flag: an LLM judge adds a note on semantic correctness for hu
 | **Wrong-answer rate** | wrong / all cases — target ≤ 2 % (NFR-2) |
 | Safe-fallback rate | safe_fallback / all cases |
 | Answer rate | (answered + verified) / cases expecting `answer` |
-| **Calibration (final)** | correct / outcomes with final confidence 100 — "when it answered, how often was it right" |
-| **Calibration (LLM only)** | of cases where the LLM said 100, % whose draft was correct — how trustworthy the raw self-rating is |
+| **Calibration (final)** | correct / outcomes with final confidence 100 (`answered`, `verified`) — "when it answered, how often was it right" |
+| **Calibration (LLM only)** | of cases where the LLM said 100 and wrote an answer, % whose draft was correct (the shown answer, or the graded draft when the checks blocked it) — how trustworthy the raw self-rating is |
 | Checks saved | drafts graded wrong where the LLM said 100 but safety checks blocked them |
 | Per-category table | the above per category |
 | Change vs previous run | difference in each headline metric |

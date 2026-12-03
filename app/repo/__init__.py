@@ -12,6 +12,8 @@ from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
 from app.repo.documents import DocumentsRepo, PgDocumentsRepo
+from app.repo.eval_cases import EvalCasesRepo, PgEvalCasesRepo
+from app.repo.eval_runs import EvalRunsRepo, PgEvalRunsRepo
 from app.repo.live_data import LiveDataRepo, PgLiveDataRepo
 from app.repo.question_groups import PgQuestionGroupsRepo, QuestionGroupsRepo
 from app.repo.question_log import PgQuestionLogRepo, QuestionLogRepo
@@ -31,6 +33,8 @@ class Repos:
     verified: VerifiedAnswersRepo
     question_groups: QuestionGroupsRepo
     review: ReviewRepo
+    eval_cases: EvalCasesRepo
+    eval_runs: EvalRunsRepo
 
 
 def postgres_repos(pool: AsyncConnectionPool[AsyncConnection[DictRow]]) -> Repos:
@@ -43,4 +47,6 @@ def postgres_repos(pool: AsyncConnectionPool[AsyncConnection[DictRow]]) -> Repos
         verified=PgVerifiedAnswersRepo(pool),
         question_groups=PgQuestionGroupsRepo(pool),
         review=PgReviewRepo(pool),
+        eval_cases=PgEvalCasesRepo(pool),
+        eval_runs=PgEvalRunsRepo(pool),
     )

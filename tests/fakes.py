@@ -29,6 +29,14 @@ from app.repo.documents import (
     StoredVersion,
 )
 from app.repo.eval_cases import EvalCaseDef, SeedCounts
+from app.repo.eval_runs import (
+    EvalRun,
+    NewResult,
+    NewRun,
+    RunResult,
+    StoredCase,
+    case_label,
+)
 from app.repo.live_data import (
     DatasetDef,
     DatasetExistsError,
@@ -973,6 +981,129 @@ class FakeReviewRepo:
         return True
 
 
+class FakeEvalCasesRepo:
+    """Manual evaluation cases by slug, with their `active` flag and row id."""
+
+    def __init__(self) -> None:
+        self.cases: dict[str, tuple[EvalCaseDef, bool]] = {}
+        self.ids: dict[str, uuid.UUID] = {}
+
+    async def seed_manual(self, cases: Sequence[EvalCaseDef]) -> SeedCounts:
+        added = changed = unchanged = 0
+        for case in cases:
+            current = self.cases.get(case.slug)
+            if current is None:
+                added += 1
+                self.ids[case.slug] = uuid.uuid4()
+            elif current == (case, True):
+                unchanged += 1
+            else:
+                changed += 1
+            self.cases[case.slug] = (case, True)
+        wanted = {c.slug for c in cases}
+        gone = [s for s, (c, active) in self.cases.items() if active and s not in wanted]
+        for slug in gone:
+            self.cases[slug] = (self.cases[slug][0], False)
+        return SeedCounts(added, changed, unchanged, len(gone))
+
+    async def manual_cases(self) -> list[tuple[EvalCaseDef, bool]]:
+        return [self.cases[s] for s in sorted(self.cases)]
+
+
+_VERDICT_ORDER = {"wrong": 0, "safe_fallback": 1, "correct": 2}
+
+
+class FakeEvalRunsRepo:
+    """Runs and results over FakeEvalCasesRepo's cases (FakeRepo links them)."""
+
+    def __init__(self, cases: FakeEvalCasesRepo | None = None) -> None:
+        self.cases = cases or FakeEvalCasesRepo()
+        self.runs: dict[uuid.UUID, EvalRun] = {}
+        self.result_rows: dict[uuid.UUID, list[NewResult]] = {}
+
+    async def active_cases(self) -> list[StoredCase]:
+        return [
+            StoredCase(self.cases.ids[slug], "manual", case)
+            for slug, (case, active) in sorted(self.cases.cases.items())
+            if active
+        ]
+
+    async def start_run(self, run: NewRun) -> EvalRun:
+        stored = EvalRun(
+            uuid.uuid4(),
+            run.started_at,
+            None,
+            run.model,
+            run.embedding_model,
+            copy.deepcopy(dict(run.settings)),
+            run.git_sha,
+            None,
+        )
+        self.runs[stored.id] = stored
+        self.result_rows[stored.id] = []
+        return stored
+
+    async def add_result(self, run_id: uuid.UUID, result: NewResult) -> None:
+        if any(r.case_id == result.case_id for r in self.result_rows[run_id]):
+            raise ValueError("duplicate result for a case in one run")
+        self.result_rows[run_id].append(result)
+
+    async def finish_run(
+        self, run_id: uuid.UUID, finished_at: datetime, totals: Mapping[str, Any]
+    ) -> None:
+        self.runs[run_id] = dataclasses.replace(
+            self.runs[run_id], finished_at=finished_at, totals=copy.deepcopy(dict(totals))
+        )
+
+    async def list_runs(self, *, limit: int, offset: int) -> tuple[list[EvalRun], int]:
+        ordered = sorted(self.runs.values(), key=lambda r: str(r.id))
+        ordered.sort(key=lambda r: r.started_at, reverse=True)
+        return ordered[offset : offset + limit], len(ordered)
+
+    async def get_run(self, run_id: uuid.UUID) -> EvalRun | None:
+        return self.runs.get(run_id)
+
+    async def previous_run(self, run_id: uuid.UUID) -> EvalRun | None:
+        run = self.runs.get(run_id)
+        if run is None:
+            return None
+        earlier = [
+            r
+            for r in self.runs.values()
+            if r.id != run_id and r.finished_at is not None and r.started_at < run.started_at
+        ]
+        return max(earlier, key=lambda r: r.started_at, default=None)
+
+    async def results(self, run_id: uuid.UUID) -> list[RunResult]:
+        by_id = {self.cases.ids[slug]: case for slug, (case, _) in self.cases.cases.items()}
+        out = []
+        for r in self.result_rows.get(run_id, []):
+            case = by_id[r.case_id]
+            out.append(
+                RunResult(
+                    r.case_id,
+                    case.slug,
+                    case.question,
+                    case.category,
+                    case.expected_outcome,
+                    r.outcome,
+                    r.verdict,
+                    r.llm_confidence,
+                    r.final_confidence,
+                    r.answer,
+                    r.notes,
+                )
+            )
+        out.sort(
+            key=lambda r: (
+                _VERDICT_ORDER[r.verdict],
+                r.category or "",
+                case_label(r.case_id, r.slug),
+            )
+        )
+        return out
+
+
 @dataclass(frozen=True)
 class FakeRepo(Repos):
     settings: FakeSettingsRepo = field(default_factory=FakeSettingsRepo)
@@ -983,8 +1114,11 @@ class FakeRepo(Repos):
     verified: FakeVerifiedAnswersRepo = field(default_factory=FakeVerifiedAnswersRepo)
     question_groups: FakeQuestionGroupsRepo = field(default_factory=FakeQuestionGroupsRepo)
     review: FakeReviewRepo = field(default_factory=FakeReviewRepo)
+    eval_cases: FakeEvalCasesRepo = field(default_factory=FakeEvalCasesRepo)
+    eval_runs: FakeEvalRunsRepo = field(init=False)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "eval_runs", FakeEvalRunsRepo(self.eval_cases))
         object.__setattr__(self, "retrieval", FakeRetrievalRepo(self.documents))
         if self.question_groups.verified is None:
             self.question_groups.verified = self.verified
@@ -1018,30 +1152,3 @@ class FakeSheets:
         if isinstance(found, Exception):
             raise found
         return copy.deepcopy(found)
-
-
-class FakeEvalCasesRepo:
-    """Manual evaluation cases by slug, with their `active` flag."""
-
-    def __init__(self) -> None:
-        self.cases: dict[str, tuple[EvalCaseDef, bool]] = {}
-
-    async def seed_manual(self, cases: Sequence[EvalCaseDef]) -> SeedCounts:
-        added = changed = unchanged = 0
-        for case in cases:
-            current = self.cases.get(case.slug)
-            if current is None:
-                added += 1
-            elif current == (case, True):
-                unchanged += 1
-            else:
-                changed += 1
-            self.cases[case.slug] = (case, True)
-        wanted = {c.slug for c in cases}
-        gone = [s for s, (c, active) in self.cases.items() if active and s not in wanted]
-        for slug in gone:
-            self.cases[slug] = (self.cases[slug][0], False)
-        return SeedCounts(added, changed, unchanged, len(gone))
-
-    async def manual_cases(self) -> list[tuple[EvalCaseDef, bool]]:
-        return [self.cases[s] for s in sorted(self.cases)]

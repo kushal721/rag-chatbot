@@ -10,6 +10,7 @@ import pytest
 
 from app.business import load_business_config
 from app.config import Settings
+from app.livedata.seed import load_seed
 from app.repo.eval_cases import EvalCaseDef, SeedCounts
 from app.reports.eval_cases import (
     CATEGORY_MINIMUMS,
@@ -19,12 +20,12 @@ from app.reports.eval_cases import (
     load_eval_cases,
     load_verified_answers,
     seed_problems,
+    seed_snapshot,
     template_checks,
     template_problems,
     unknown_live_checks,
 )
-from scripts.seed_eval import load, run, snapshot
-from scripts.seed_live_data import load_seed
+from scripts.seed_eval import load, run
 from tests.fakes import FakeEvalCasesRepo
 
 SEED = Path(__file__).resolve().parents[2] / "data" / "seed"
@@ -36,7 +37,7 @@ def settings() -> Settings:
 
 def live() -> Any:
     sets = load_seed(SEED)
-    return snapshot(sets), {s.definition.name: s.definition for s in sets}
+    return seed_snapshot(sets), {s.definition.name: s.definition for s in sets}
 
 
 def entities() -> dict[str, tuple[str, ...]]:
@@ -120,6 +121,7 @@ BASE = "question: Q?\n  category: docs_fact\n  expected_outcome: answer"
     ("text", "message"),
     [
         ("id: x", "expected a list of cases"),
+        ("- {id: a, question: Q?}", "not valid YAML"),
         ("- just text", "case 1: expected a mapping"),
         (f"- id: Bad_Id\n  {BASE}", "case Bad_Id: id must be lowercase"),
         (f"- {BASE}", "case 1: id must be"),
@@ -334,3 +336,15 @@ async def test_bad_business_config(tmp_path: Path, capsys: pytest.CaptureFixture
 async def test_database_url_required(capsys: pytest.CaptureFixture[str]) -> None:
     assert await run([str(SEED), "--test"], settings()) == 2
     assert "TEST_DATABASE_URL is not set." in capsys.readouterr().err
+
+
+def test_verified_answers_name_sample_documents() -> None:
+    docs = SEED.parents[0] / "sample-docs"
+    slugs = {
+        line.removeprefix("slug:").strip()
+        for path in docs.glob("*.md")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.startswith("slug:")
+    }
+    answers = load_verified_answers((SEED / "verified_answers.yaml").read_text())
+    assert {s for a in answers for s in a.related_documents} <= slugs
