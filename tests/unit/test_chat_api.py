@@ -227,3 +227,35 @@ def test_suggestions_skip_duplicates_and_cap() -> None:
         ["What permits do I need?", "what permits do I need"],
         ["What permits do I need?", "B?", "C?", "D?", "E?"],
     ) == ("What permits do I need?", "B?", "C?", "D?")
+
+
+async def test_chat_logs_the_question_in_the_background(
+    app: FastAPI, client: TestClient, repos: FakeRepo
+) -> None:
+    await add_document(repos)
+    wire(app, FakeLLM(reply(confidence=90)), repos)
+
+    body = client.post(
+        "/chat", json={"session_id": SESSION, "message": f"{QUESTION} Mail me at a@b.example"}
+    ).json()
+
+    [(log_id, entry)] = repos.question_log.entries.items()
+    assert str(entry.public_id) == body["log_id"]
+    assert entry.session_id == SESSION
+    assert entry.question_masked.endswith("Mail me at [email]")
+    assert entry.draft_answer == "Annapurna Base Camp is at 4,130 m."  # saved though not shown
+    assert entry.final_confidence == 90
+    group_id = repos.question_log.group_ids[log_id]
+    group = await repos.question_groups.get(group_id)
+    assert group is not None and group.review_status == "needs_review"
+
+
+def test_logged_questions_count_toward_the_session_limit() -> None:
+    app = create_app(settings(max_questions_per_session_per_day=2))
+    with TestClient(app) as client:
+        wire(app, FakeLLM())
+        types = [
+            client.post("/chat", json={"session_id": SESSION, "message": "Dog?"}).json()["type"]
+            for _ in range(3)
+        ]
+    assert types == ["fallback", "fallback", "limit"]

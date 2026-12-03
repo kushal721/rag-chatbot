@@ -166,6 +166,15 @@ The public response **never** contains confidence, checks, drafts or reasons.
    - `review_status`: if final confidence < 100 and the group isn't `out_of_scope` → `needs_review`. A group with an active verified answer stays `approved`.
 3. Link the log row to the group (`group_id`).
 
+Details (`pipeline/logging.py`, pure rules; the repos only read and write):
+- `checks` is `{"llm_reason": "...", "results": [{"name", "passed", "cap", "detail"}, …]}`, so the review queue can show the LLM's reason without its own column; `null` when the LLM gave no usable output. `sources` lists every source in the request with its `D#`/`V#`/`L#` ID.
+- `latest_answer` is the draft (what a reviewer approves), else the answer shown (verified). `latest_confidence` is the final confidence, or **0** when there is none (no LLM call, invalid output), so the question is in the review queue.
+- A **new** group starts `needs_review` when the question got no answer at 100, else `no_action`. An existing group: `out_of_scope` stays; `approved` with an active verified answer (`verified_answers.group_id`, `status = 'active'`) stays; otherwise below 100 → `needs_review`, at 100 unchanged (a group waiting for review keeps waiting).
+- Outcome `error` counts an ask but never changes the review status: it's an outage, not a gap in the documents.
+- No embedding (`rate_limited`, or embedding failed) → the row is logged without a group.
+- The status is written compare-and-set: if an admin changed it between the read and the write, the admin's value stays. Two identical first questions at the same moment can create two groups; an admin can merge them later by editing canonical text, and that's acceptable for a background task.
+- Logging failures are logged and swallowed; the user already has their reply.
+
 ## 4. Outcomes and review queue
 
 The admin review queue (`/admin/review`) shows:

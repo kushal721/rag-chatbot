@@ -34,6 +34,8 @@ from app.repo.live_data import (
     Scalar,
     UnknownDatasetError,
 )
+from app.repo.question_groups import GroupCandidate, LatestAnswer, QuestionGroup, ReviewStatus
+from app.repo.question_log import NewLogEntry
 from app.repo.retrieval import ChunkHit
 from app.repo.settings import Json
 from app.repo.verified import NewVerifiedAnswer, NotActiveError, VerifiedAnswer, VerifiedMatch
@@ -131,11 +133,27 @@ class FakeLogRow:
 
 class FakeQuestionLogRepo:
     def __init__(self) -> None:
-        self.rows: list[FakeLogRow] = []
+        self.rows: list[FakeLogRow] = []  # what count_questions sees
+        self.entries: dict[int, NewLogEntry] = {}  # inserted rows by internal id
+        self.group_ids: dict[int, uuid.UUID] = {}
 
     def add(self, row: FakeLogRow) -> None:
-        """Test helper until the real insert arrives in #18."""
+        """Test helper: a row that only counts toward the limits."""
         self.rows.append(row)
+
+    async def insert(self, entry: NewLogEntry) -> int:
+        if any(e.public_id == entry.public_id for e in self.entries.values()):
+            raise ValueError("duplicate public_id")
+        log_id = len(self.entries) + 1
+        self.entries[log_id] = entry
+        self.rows.append(
+            FakeLogRow(entry.created_at, entry.outcome, entry.session_id, entry.client_hash)
+        )
+        return log_id
+
+    async def set_group(self, log_id: int, group_id: uuid.UUID) -> None:
+        if log_id in self.entries:
+            self.group_ids[log_id] = group_id
 
     async def count_questions(
         self, *, since: datetime, session_id: str | None = None, client_hash: str | None = None
@@ -454,25 +472,126 @@ class FakeVerifiedAnswersRepo:
 
 @dataclass(frozen=True)
 class FakeQuestionGroup:
+    """Test input for `FakeQuestionGroupsRepo.add`; groups without an embedding are never
+    near anything."""
+
     canonical_question: str
     ask_count: int = 1
-    review_status: str = "needs_review"
+    review_status: ReviewStatus = "needs_review"
     last_asked: datetime = datetime(2027, 1, 9, 4, 15, tzinfo=UTC)
     id: uuid.UUID = field(default_factory=uuid.uuid4)
+    embedding: Sequence[float] | None = None
 
 
 class FakeQuestionGroupsRepo:
-    def __init__(self) -> None:
-        self.groups: list[FakeQuestionGroup] = []
+    """In-memory groups. `verified` (for has_active_verified) is set by FakeRepo."""
+
+    def __init__(self, verified: "FakeVerifiedAnswersRepo | None" = None) -> None:
+        self.verified = verified
+        self.groups: dict[uuid.UUID, QuestionGroup] = {}
+        self.embeddings: dict[uuid.UUID, list[float] | None] = {}
 
     def add(self, group: FakeQuestionGroup) -> None:
-        """Test helper until the group upsert arrives in #18."""
-        self.groups.append(group)
+        self.groups[group.id] = QuestionGroup(
+            id=group.id,
+            canonical_question=group.canonical_question,
+            ask_count=group.ask_count,
+            first_asked=group.last_asked,
+            last_asked=group.last_asked,
+            latest_log_id=None,
+            latest_answer=None,
+            latest_confidence=None,
+            latest_outcome=None,
+            latest_answer_stale=False,
+            review_status=group.review_status,
+            flags=(),
+            admin_note=None,
+            verified_answer_id=None,
+            topic=None,
+        )
+        self.embeddings[group.id] = None if group.embedding is None else list(group.embedding)
 
     async def top_approved_questions(self, *, limit: int) -> list[str]:
-        approved = [g for g in self.groups if g.review_status == "approved"]
+        approved = [g for g in self.groups.values() if g.review_status == "approved"]
         approved.sort(key=lambda g: (-g.ask_count, -g.last_asked.timestamp(), str(g.id)))
         return [g.canonical_question for g in approved[:limit]]
+
+    def _has_active_verified(self, group_id: uuid.UUID) -> bool:
+        if self.verified is None:
+            return False
+        return any(
+            a.group_id == group_id and a.status == "active" for a in self.verified.answers.values()
+        )
+
+    async def nearest(self, embedding: Sequence[float], *, limit: int) -> list[GroupCandidate]:
+        scored = []
+        for g in self.groups.values():
+            vector = self.embeddings[g.id]
+            similarity = 0.0 if vector is None else cosine(embedding, vector)
+            scored.append(
+                GroupCandidate(
+                    g.id,
+                    g.canonical_question,
+                    g.review_status,
+                    self._has_active_verified(g.id),
+                    similarity,
+                )
+            )
+        return sorted(scored, key=lambda c: (-c.similarity, str(c.id)))[:limit]
+
+    async def create(
+        self,
+        canonical_question: str,
+        embedding: Sequence[float],
+        latest: LatestAnswer,
+        review_status: ReviewStatus,
+    ) -> uuid.UUID:
+        group = QuestionGroup(
+            id=uuid.uuid4(),
+            canonical_question=canonical_question,
+            ask_count=1,
+            first_asked=latest.asked_at,
+            last_asked=latest.asked_at,
+            latest_log_id=latest.log_id,
+            latest_answer=latest.answer,
+            latest_confidence=latest.confidence,
+            latest_outcome=latest.outcome,
+            latest_answer_stale=False,
+            review_status=review_status,
+            flags=(),
+            admin_note=None,
+            verified_answer_id=None,
+            topic=None,
+        )
+        self.groups[group.id] = group
+        self.embeddings[group.id] = list(embedding)
+        return group.id
+
+    async def record_ask(
+        self,
+        group_id: uuid.UUID,
+        latest: LatestAnswer,
+        *,
+        seen_status: ReviewStatus,
+        new_status: ReviewStatus,
+    ) -> None:
+        g = self.groups.get(group_id)
+        if g is None:
+            return
+        self.groups[group_id] = dataclasses.replace(
+            g,
+            ask_count=g.ask_count + 1,
+            last_asked=max(g.last_asked, latest.asked_at),
+            latest_log_id=latest.log_id,
+            latest_answer=latest.answer,
+            latest_confidence=latest.confidence,
+            latest_outcome=latest.outcome,
+            latest_answer_stale=False,
+            review_status=new_status if g.review_status == seen_status else g.review_status,
+        )
+
+    async def get(self, group_id: uuid.UUID) -> QuestionGroup | None:
+        return self.groups.get(group_id)
 
 
 @dataclass(frozen=True)
@@ -487,3 +606,5 @@ class FakeRepo(Repos):
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "retrieval", FakeRetrievalRepo(self.documents))
+        if self.question_groups.verified is None:
+            self.question_groups.verified = self.verified
