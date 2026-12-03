@@ -15,10 +15,12 @@ from app.repo.documents import NewChunk, NewDocument, PgDocumentsRepo
 from app.repo.eval_cases import EvalCaseDef, EvalCasesRepo, PgEvalCasesRepo
 from app.repo.eval_runs import (
     KEPT_TABLES,
+    EvalRun,
     EvalRunsRepo,
     NewResult,
     NewRun,
     PgEvalRunsRepo,
+    PublishedResult,
     reset_for_evaluation,
 )
 from app.repo.live_data import DatasetDef, FieldDef, PgLiveDataRepo
@@ -146,6 +148,37 @@ class EvalRunsContract:
         assert await store.runs.previous_run(uuid.uuid4()) is None
         assert await store.runs.get_run(uuid.uuid4()) is None
         assert await store.runs.results(first.id) == []
+
+    async def test_publish(self, store: Store) -> None:
+        await store.cases.seed_manual([ALTITUDE])
+        run = EvalRun(
+            uuid.uuid4(),
+            T0,
+            T0 + timedelta(minutes=3),
+            "groq:m",
+            "gemini-embedding-001",
+            {"filter": None},
+            "abc1234",
+            {"cases": 2, "wrong": 1},
+        )
+        results = [
+            PublishedResult(ALTITUDE, "answered", "wrong", 100, 100, "4,000 m", "missing"),
+            PublishedResult(PRICE, "fallback", "safe_fallback", 100, 70, "Sorry.", None),
+        ]
+        assert await store.runs.publish(run, results) is True
+        assert await store.runs.get_run(run.id) == run
+        stored = await store.runs.results(run.id)
+        assert [(r.slug, r.verdict, r.answer) for r in stored] == [
+            ("abc-max-altitude", "wrong", "4,000 m"),
+            ("abc-price", "safe_fallback", "Sorry."),
+        ]
+        # The existing case was reused; the missing one was added as an active manual case.
+        assert [c.case.slug for c in await store.runs.active_cases()] == [
+            "abc-max-altitude",
+            "abc-price",
+        ]
+        assert await store.runs.publish(run, results) is False
+        assert len(await store.runs.results(run.id)) == 2
 
 
 class TestFakeEvalRuns(EvalRunsContract):

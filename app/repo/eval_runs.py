@@ -74,6 +74,19 @@ class RunResult:
     notes: str | None
 
 
+@dataclass(frozen=True)
+class PublishedResult:
+    """A result copied to the production database, with its case (matched there by slug)."""
+
+    case: EvalCaseDef
+    outcome: str
+    verdict: str
+    llm_confidence: int | None
+    final_confidence: int | None
+    answer: str | None
+    notes: str | None
+
+
 class EvalRunsRepo(Protocol):
     async def active_cases(self) -> list[StoredCase]:
         """Every active case (manual and from approval), manual ones first, by slug."""
@@ -99,6 +112,11 @@ class EvalRunsRepo(Protocol):
 
     async def results(self, run_id: uuid.UUID) -> list[RunResult]:
         """A run's results: wrong first, then safe fallbacks, then correct; by category."""
+        ...
+
+    async def publish(self, run: EvalRun, results: Sequence[PublishedResult]) -> bool:
+        """Copy a finished run from the test database (same id), in one transaction. Cases are
+        matched by slug; a missing one is added as a manual case. False if already there."""
         ...
 
 
@@ -284,6 +302,81 @@ class PgEvalRunsRepo:
             )
             for row in rows
         ]
+
+    async def publish(self, run: EvalRun, results: Sequence[PublishedResult]) -> bool:
+        async with self._pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                """
+                insert into eval_runs
+                  (id, started_at, finished_at, model, embedding_model, settings, git_sha, totals)
+                values (%s, %s, %s, %s, %s, %s, %s, %s)
+                on conflict (id) do nothing
+                returning id
+                """,
+                (
+                    run.id,
+                    run.started_at,
+                    run.finished_at,
+                    run.model,
+                    run.embedding_model,
+                    Jsonb(dict(run.settings)),
+                    run.git_sha,
+                    None if run.totals is None else Jsonb(dict(run.totals)),
+                ),
+            )
+            if await cur.fetchone() is None:
+                return False
+            for result in results:
+                case = result.case
+                found = await conn.execute(
+                    "select id from eval_cases where slug = %s", (case.slug,)
+                )
+                row = await found.fetchone()
+                if row is None:
+                    found = await conn.execute(
+                        """
+                        insert into eval_cases
+                          (question, category, expected_outcome, must_include,
+                           must_include_any, must_not_include, live_checks, slug, origin)
+                        values (%s, %s, %s, %s, %s, %s, %s, %s, 'manual')
+                        returning id
+                        """,
+                        (*_case_params(case), case.slug),
+                    )
+                    row = await found.fetchone()
+                if row is None:  # pragma: no cover - insert ... returning always returns the row
+                    raise RuntimeError("eval case insert returned nothing")
+                await conn.execute(
+                    """
+                    insert into eval_results
+                      (run_id, case_id, outcome, verdict, llm_confidence, final_confidence,
+                       answer, notes)
+                    values (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        run.id,
+                        row["id"],
+                        result.outcome,
+                        result.verdict,
+                        result.llm_confidence,
+                        result.final_confidence,
+                        result.answer,
+                        result.notes,
+                    ),
+                )
+        return True
+
+
+def _case_params(case: EvalCaseDef) -> tuple[Any, ...]:
+    return (
+        case.question,
+        case.category,
+        case.expected_outcome,
+        list(case.must_include),
+        list(case.must_include_any),
+        list(case.must_not_include),
+        Jsonb([dict(c) for c in case.live_checks]),
+    )
 
 
 # Order matters: rows that others point at go last. Foreign keys to these tables are either

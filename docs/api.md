@@ -80,7 +80,8 @@ Every admin route except login answers `401` with `WWW-Authenticate: Bearer` whe
 | `DELETE /admin/live/{dataset}/sheet` | Unlink → the data set, `source = manual`, rows kept and editable; `409` if not linked |
 | `GET /admin/live/{dataset}/sync-log?limit=20` | `{items}` newest first: `id`, `started_at`, `finished_at`, `status` (null while running), `added`, `changed`, `removed`, `errors` (`{row, column, message}`; `row` null for a failed read) |
 | `GET /admin/reports/live?from=2027-01-01&to=2027-01-31` or `?last_n=500` | Live report JSON (`&format=md\|csv` to export) |
-| `GET /admin/reports/eval` · `GET /admin/reports/eval/{run_id}` | Evaluation runs |
+| `GET /admin/reports/eval?page=1` | Evaluation runs published from the test database (`eval_runner --publish`), newest first, 20 per page → `{page, page_size, total, items}`; each item: `id`, `started_at`, `finished_at`, `model`, `embedding_model`, `git_sha` and the headline totals (`cases`, `correct`, `safe_fallback`, `wrong`, their rates, `answer_rate`, `calibration_final`, `calibration_llm`, `checks_saved`; null while unfinished) |
+| `GET /admin/reports/eval/{run_id}` | `{run, settings, totals, previous, changes, results}`: the summary, the thresholds/models/clock used, every total incl. `by_category`, the previous run's summary and `changes` vs it (`{key, label, current, previous, delta}`, rates in percentage points), and one result per case (`case`, `question`, `category`, `expected_outcome`, `outcome`, `verdict`, both confidences, `answer`, `notes`), wrong first; `404` if unknown |
 | `GET /admin/insights?days=30` | Top questions, unmet demand, topics, trends, busiest hours |
 | `GET /admin/settings` | `{bot_enabled, config}`: `bot_enabled` (unset = on); `config` read-only server settings (LLM provider and model, embedding model, daily question limits, `LIVE_DATA_STALE_DAYS`, `LOG_RETENTION_DAYS`, `MAX_UPLOAD_MB`; never secrets) |
 | `PUT /admin/settings` `{bot_enabled}` | Switch the bot off or on → the settings. Off, `POST /chat` answers every question with the fallback and contact line (`docs/answer-pipeline.md` §3, `bot_disabled`) |
@@ -102,4 +103,4 @@ Template validation error (`answer-pipeline.md` §6):
 | `POST /internal/sync-sheets` | `scheduled.yml` every 15 min | Sync all sheet-linked data sets → `{datasets: [{name, status, added, changed, removed, skipped}], ok, partial, failed}`; one data set failing doesn't stop the others. `Authorization: Bearer CRON_SECRET` (`401` otherwise; `503` when CRON_SECRET isn't set) |
 | `POST /internal/cleanup` | `scheduled.yml` daily | Delete `question_log` rows older than `LOG_RETENTION_DAYS` (groups keep counts and canonical text); flag verified answers past `review_by` |
 
-The evaluation runs as a script (`python -m app.reports.eval_runner`) in GitHub Actions or locally, not via HTTP (it takes minutes).
+The evaluation runs as a script (`python -m app.reports.eval_runner`) in GitHub Actions or locally, not via HTTP (it takes minutes); `--publish` makes its runs visible to the endpoints above.

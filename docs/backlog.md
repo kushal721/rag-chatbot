@@ -167,7 +167,7 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 - [x] Runs real pipeline with fixed clock; grading table; draft grading for blocked 100s; metrics incl. both calibrations; per category; vs previous run
 - [x] Saves `eval_runs`/`eval_results`; writes `reports/eval-YYYY-MM-DD.md`; `eval.yml` (manual + weekly)
 - [x] Uses only `TEST_DATABASE_URL` (refuses otherwise); `--prepare` migrates, wipes and reseeds per `accuracy-reports.md` "Test database"
-- [ ] Admin endpoints to list/view runs
+- [x] Admin endpoints to list/view runs (runs published from the test database with `--publish`)
 
 ### #30 feat: live reports
 `type:feature` `area:reports` `priority:must` · FR-20

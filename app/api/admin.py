@@ -29,9 +29,11 @@ from app.pipeline.verified import TemplateIssue
 from app.privacy import client_hash
 from app.repo import Repos
 from app.repo.documents import DocumentRecord
+from app.repo.eval_runs import EvalRun, case_label
 from app.repo.review import AlreadyApprovedError, GroupDetail
 from app.repo.settings import BOT_ENABLED, bot_enabled
 from app.repo.verified import NotActiveError, Revision, VerifiedAnswer
+from app.reports.grading import changes
 
 logger = logging.getLogger(__name__)
 
@@ -822,3 +824,150 @@ async def put_settings(body: SettingsIn, request: Request) -> SettingsOut:
     await repos.settings.set(BOT_ENABLED, body.bot_enabled)
     logger.info("admin settings changed", extra={"bot_enabled": body.bot_enabled})
     return _settings_out(body.bot_enabled, request)
+
+
+# --- Evaluation runs (#29) --------------------------------------------------------------------
+# Runs happen in the test database; `eval_runner --publish` copies each finished run here.
+
+
+class EvalRunSummary(BaseModel):
+    id: uuid.UUID
+    started_at: datetime
+    finished_at: datetime | None
+    model: str | None
+    embedding_model: str | None
+    git_sha: str | None
+    cases: int | None
+    correct: int | None
+    safe_fallback: int | None
+    wrong: int | None
+    correct_rate: float | None
+    safe_fallback_rate: float | None
+    wrong_rate: float | None
+    answer_rate: float | None
+    calibration_final: float | None
+    calibration_llm: float | None
+    checks_saved: int | None
+
+    @classmethod
+    def of(cls, run: EvalRun) -> "EvalRunSummary":
+        totals = run.totals or {}
+        return cls(
+            id=run.id,
+            started_at=run.started_at,
+            finished_at=run.finished_at,
+            model=run.model,
+            embedding_model=run.embedding_model,
+            git_sha=run.git_sha,
+            **{name: totals.get(name) for name in EVAL_HEADLINE_FIELDS},
+        )
+
+
+EVAL_HEADLINE_FIELDS = (
+    "cases",
+    "correct",
+    "safe_fallback",
+    "wrong",
+    "correct_rate",
+    "safe_fallback_rate",
+    "wrong_rate",
+    "answer_rate",
+    "calibration_final",
+    "calibration_llm",
+    "checks_saved",
+)
+
+
+class EvalRunPage(BaseModel):
+    page: int
+    page_size: int
+    total: int
+    items: list[EvalRunSummary]
+
+
+class EvalChangeOut(BaseModel):
+    key: str
+    label: str
+    current: float | None
+    previous: float | None
+    delta: float | None  # percentage points for rates
+
+
+class EvalResultOut(BaseModel):
+    case_id: uuid.UUID
+    case: str  # the case id from YAML, or "verified-…" for a case from approval
+    question: str
+    category: str | None
+    expected_outcome: str
+    outcome: str | None
+    verdict: str
+    llm_confidence: int | None
+    final_confidence: int | None
+    answer: str | None
+    notes: str | None
+
+
+class EvalRunDetail(BaseModel):
+    run: EvalRunSummary
+    settings: dict[str, Any]  # thresholds, models and the clock the run used
+    totals: dict[str, Any] | None  # everything, incl. by_category, outcomes, models
+    previous: EvalRunSummary | None
+    changes: list[EvalChangeOut]  # vs the previous run; empty without one
+    results: list[EvalResultOut]  # wrong first, then safe fallbacks, then correct
+
+
+@router.get("/reports/eval")
+async def list_eval_runs(
+    request: Request, page: Annotated[int, Query(ge=1, le=10_000)] = 1
+) -> EvalRunPage:
+    runs, total = await _repos(request).eval_runs.list_runs(
+        limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE
+    )
+    return EvalRunPage(
+        page=page,
+        page_size=PAGE_SIZE,
+        total=total,
+        items=[EvalRunSummary.of(r) for r in runs],
+    )
+
+
+@router.get("/reports/eval/{run_id}")
+async def get_eval_run(run_id: uuid.UUID, request: Request) -> EvalRunDetail:
+    repo = _repos(request).eval_runs
+    run = await repo.get_run(run_id)
+    if run is None:
+        raise HTTPException(404, "No such evaluation run.")
+    previous = await repo.previous_run(run_id)
+    compared = (
+        changes(run.totals, previous.totals)
+        if run.totals is not None and previous is not None and previous.totals is not None
+        else []
+    )
+    return EvalRunDetail(
+        run=EvalRunSummary.of(run),
+        settings=dict(run.settings),
+        totals=None if run.totals is None else dict(run.totals),
+        previous=None if previous is None else EvalRunSummary.of(previous),
+        changes=[
+            EvalChangeOut(
+                key=c.key, label=c.label, current=c.current, previous=c.previous, delta=c.delta
+            )
+            for c in compared
+        ],
+        results=[
+            EvalResultOut(
+                case_id=r.case_id,
+                case=case_label(r.case_id, r.slug),
+                question=r.question,
+                category=r.category,
+                expected_outcome=r.expected_outcome,
+                outcome=r.outcome,
+                verdict=r.verdict,
+                llm_confidence=r.llm_confidence,
+                final_confidence=r.final_confidence,
+                answer=r.answer,
+                notes=r.notes,
+            )
+            for r in await repo.results(run_id)
+        ],
+    )

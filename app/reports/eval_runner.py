@@ -14,6 +14,7 @@ DATABASE_URL. Questions are not logged: the run is recorded in `eval_results` on
 
 import argparse
 import asyncio
+import dataclasses
 import logging
 import sys
 from collections.abc import Awaitable, Callable, Sequence
@@ -36,7 +37,15 @@ from app.pipeline.answer import PipelineDeps, PipelineResult, answer_question
 from app.pipeline.generate import load_prompt
 from app.repo import postgres_repos
 from app.repo.db import connect, create_pool
-from app.repo.eval_runs import EvalRun, EvalRunsRepo, NewResult, NewRun, StoredCase
+from app.repo.eval_runs import (
+    EvalRun,
+    EvalRunsRepo,
+    NewResult,
+    NewRun,
+    PgEvalRunsRepo,
+    PublishedResult,
+    StoredCase,
+)
 from app.repo.eval_runs import reset_for_evaluation as reset_tables
 from app.repo.live_data import LiveDataRepo
 from app.repo.migrations import MigrationError, apply, discover
@@ -160,7 +169,8 @@ def case_result(stored: StoredCase, result: PipelineResult, live: LiveValues) ->
 
 @dataclass(frozen=True)
 class Evaluation:
-    run: EvalRun
+    run: EvalRun  # finished
+    cases: list[StoredCase]
     results: list[CaseResult]
     totals: dict[str, Any]
     previous: EvalRun | None
@@ -230,7 +240,9 @@ async def evaluate(
 
     totals = metrics(results)
     previous = await runs.previous_run(run.id)
-    await runs.finish_run(run.id, wall_clock.now(), totals)
+    finished_at = wall_clock.now()
+    await runs.finish_run(run.id, finished_at, totals)
+    run = dataclasses.replace(run, finished_at=finished_at, totals=totals)
     tz = ZoneInfo(deps.business.timezone)
     info = ReportInfo(
         day=run.started_at.astimezone(tz).date(),
@@ -241,7 +253,30 @@ async def evaluate(
         filter=case_filter,
     )
     report = render_markdown(info, totals, results, None if previous is None else previous.totals)
-    return Evaluation(run, results, totals, previous, report)
+    return Evaluation(run, cases, results, totals, previous, report)
+
+
+async def publish(evaluation: Evaluation, production: EvalRunsRepo) -> tuple[bool, int]:
+    """Copy the finished run and the results of its manual cases to the production database,
+    where the admin pages read them (docs/accuracy-reports.md "Publishing"). Cases created by
+    approval exist only in the test database's numbering and are left out.
+    Returns (published, results left out); published is False if the run was already there."""
+    manual = {c.id for c in evaluation.cases if c.origin == "manual"}
+    rows = [
+        PublishedResult(
+            case=r.case,
+            outcome=r.outcome,
+            verdict=r.verdict,
+            llm_confidence=r.llm_confidence,
+            final_confidence=r.final_confidence,
+            answer=r.answer,
+            notes=r.notes(),
+        )
+        for r in evaluation.results
+        if r.case_id in manual
+    ]
+    published = await production.publish(evaluation.run, rows)
+    return published, len(evaluation.results) - len(rows)
 
 
 def report_path(folder: Path, evaluation: Evaluation, tz: ZoneInfo) -> Path:
@@ -285,6 +320,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--pause", type=float, default=DEFAULT_PAUSE_S, help="seconds between cases"
     )
+    parser.add_argument(
+        "--publish",
+        action="store_true",
+        help="afterwards, copy the run summary to DATABASE_URL for the admin pages",
+    )
     return parser
 
 
@@ -295,6 +335,8 @@ async def main(argv: list[str] | None = None, settings: Settings | None = None) 
         url = evaluation_database_url(settings)
         clock = FrozenClock(args.now)
         business = load_business_config(settings.business_config_path)
+        if args.publish and settings.database_url is None:
+            raise RefusedError("--publish needs DATABASE_URL (the database the admin reads).")
     except (RefusedError, BusinessConfigError, ValueError) as exc:
         say(exc, error=True)
         return 2
@@ -351,6 +393,16 @@ async def main(argv: list[str] | None = None, settings: Settings | None = None) 
     path.write_text(evaluation.report, encoding="utf-8")
     say(headline(evaluation.totals))
     say(f"Report: {path} (run {evaluation.run.id})")
+    if args.publish and settings.database_url is not None:
+        # The only use of DATABASE_URL: one insert of the finished run's summary.
+        production = create_pool(settings.database_url.get_secret_value(), max_size=1)
+        await production.open()
+        try:
+            published, left_out = await publish(evaluation, PgEvalRunsRepo(production))
+        finally:
+            await production.close()
+        note = f" ({left_out} results of cases from approval left out)" if left_out else ""
+        say(("Published to DATABASE_URL" if published else "Already published") + note)
     return 0
 
 

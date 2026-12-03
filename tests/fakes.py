@@ -33,6 +33,7 @@ from app.repo.eval_runs import (
     EvalRun,
     NewResult,
     NewRun,
+    PublishedResult,
     RunResult,
     StoredCase,
     case_label,
@@ -1102,6 +1103,28 @@ class FakeEvalRunsRepo:
             )
         )
         return out
+
+    async def publish(self, run: EvalRun, results: Sequence[PublishedResult]) -> bool:
+        if run.id in self.runs:
+            return False
+        self.runs[run.id] = copy.deepcopy(run)
+        self.result_rows[run.id] = []
+        for r in results:
+            if r.case.slug not in self.cases.ids:
+                self.cases.ids[r.case.slug] = uuid.uuid4()
+                self.cases.cases[r.case.slug] = (r.case, True)
+            self.result_rows[run.id].append(
+                NewResult(
+                    self.cases.ids[r.case.slug],
+                    r.outcome,
+                    r.verdict,
+                    r.llm_confidence,
+                    r.final_confidence,
+                    r.answer,
+                    r.notes,
+                )
+            )
+        return True
 
 
 @dataclass(frozen=True)

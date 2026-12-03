@@ -1,5 +1,6 @@
 """The evaluation runner with fakes: database guard, a scripted run, and --prepare."""
 
+import dataclasses
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -29,10 +30,11 @@ from app.reports.eval_runner import (
     headline,
     main,
     model_name,
+    publish,
     report_path,
     select_cases,
 )
-from tests.fakes import FakeEmbedder, FakeLLM, FakeRepo, FixedClock
+from tests.fakes import FakeEmbedder, FakeEvalRunsRepo, FakeLLM, FakeRepo, FixedClock
 
 ROOT = Path(__file__).resolve().parents[2]
 SEED = ROOT / "data" / "seed"
@@ -80,6 +82,12 @@ async def test_main_refuses_before_connecting(capsys: pytest.CaptureFixture[str]
     same = settings(database_url=SecretStr(TEST_URL), test_database_url=SecretStr(TEST_URL))
     assert await main(["--prepare"], same) == 2
     assert "same as DATABASE_URL" in capsys.readouterr().err
+
+
+async def test_main_publish_needs_database_url(capsys: pytest.CaptureFixture[str]) -> None:
+    ok = settings(test_database_url=SecretStr(TEST_URL))
+    assert await main(["--publish"], ok) == 2
+    assert "--publish needs DATABASE_URL" in capsys.readouterr().err
 
 
 async def test_main_needs_real_providers(capsys: pytest.CaptureFixture[str]) -> None:
@@ -303,6 +311,46 @@ async def test_second_run_compares_with_the_first() -> None:
     assert (await repos.eval_runs.get_run(second.run.id)).settings["filter"] == "altitude"  # type: ignore[union-attr]
 
 
+async def test_publish_copies_the_finished_run() -> None:
+    repos, embedder = await world()
+    evaluation = await evaluate(
+        deps(repos, embedder, scripted_llm()),
+        repos.eval_runs,
+        wall_clock=FixedClock(datetime(2027, 1, 10, 1, 0, tzinfo=UTC)),
+        progress=str,
+    )
+    production = FakeEvalRunsRepo()  # e.g. production, with none of these cases yet
+    assert await publish(evaluation, production) == (True, 0)
+    run = await production.get_run(evaluation.run.id)
+    assert run is not None
+    assert run.totals == evaluation.totals and run.finished_at is not None
+    stored = await production.results(run.id)
+    assert sorted((r.slug, r.verdict) for r in stored) == [
+        ("a-altitude", "correct"),
+        ("b-dog", "correct"),
+        ("c-price", "safe_fallback"),
+        ("d-verified", "correct"),
+    ]
+    assert next(r for r in stored if r.slug == "c-price").notes == evaluation.results[2].notes()
+    assert await publish(evaluation, production) == (False, 0)
+    assert len(production.result_rows[run.id]) == 4
+
+
+async def test_publish_leaves_out_cases_from_approval() -> None:
+    repos, embedder = await world()
+    evaluation = await evaluate(
+        deps(repos, embedder, scripted_llm()),
+        repos.eval_runs,
+        wall_clock=FixedClock(),
+        progress=str,
+    )
+    approved = dataclasses.replace(evaluation.cases[0], origin="verified_answer")
+    mixed = dataclasses.replace(evaluation, cases=[approved, *evaluation.cases[1:]])
+    production = FakeEvalRunsRepo()
+    assert await publish(mixed, production) == (True, 1)
+    assert "a-altitude" not in production.cases.ids
+
+
 async def test_no_matching_cases() -> None:
     repos, embedder = await world()
     with pytest.raises(RefusedError, match="No active evaluation cases match 'k2'"):
@@ -320,7 +368,7 @@ async def test_no_matching_cases() -> None:
 
 def test_report_path_and_headline(tmp_path: Path) -> None:
     run = type("Run", (), {"started_at": datetime(2027, 1, 9, 20, 0, tzinfo=UTC)})()
-    evaluation = Evaluation(run, [], {}, None, "")  # type: ignore[arg-type]
+    evaluation = Evaluation(run, [], [], {}, None, "")  # type: ignore[arg-type]
     assert report_path(tmp_path, evaluation, TZ) == tmp_path / "eval-2027-01-10.md"  # Nepal date
     totals = {
         "cases": 2,

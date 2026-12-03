@@ -26,9 +26,12 @@ jobs:
     timeout-minutes: 45
     env:
       APP_ENV: production
-      # Evaluation only ever touches the dedicated test database. DATABASE_URL is deliberately
-      # not set here, so nothing in this job can reach the production database.
+      # The evaluation runs only against the dedicated test database. DATABASE_URL (optional
+      # secret) is used for one thing: after the run, --publish inserts the run's summary and
+      # per-case results there so Admin can show them. The runner refuses to start when both
+      # URLs are the same.
       TEST_DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       LLM_MODEL: ${{ secrets.LLM_MODEL }}
@@ -58,6 +61,7 @@ jobs:
         run: |
           args=(--prepare --cases data/seed/eval_cases.yaml --report reports/ --git-sha "${GITHUB_SHA::7}")
           if [ -n "$FILTER" ]; then args+=(--filter "$FILTER"); fi
+          if [ -n "$DATABASE_URL" ]; then args+=(--publish); fi
           python -m app.reports.eval_runner "${args[@]}"
 
       - name: Upload report

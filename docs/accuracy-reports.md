@@ -62,7 +62,7 @@ Writing cases:
 
 #### Test database
 
-The runner only connects to `TEST_DATABASE_URL`. It **refuses to start** if that's unset, or equal to `DATABASE_URL` when that's also set (e.g. a local `.env`). It never reads `DATABASE_URL` for its own connection, so evaluation questions can never reach the production log, groups or review queue. With `--prepare` (always used in `eval.yml`) it:
+The runner only runs against `TEST_DATABASE_URL`. It **refuses to start** if that's unset, or equal to `DATABASE_URL` when that's also set (e.g. a local `.env`). Evaluation questions can never reach the production log, groups or review queue: the only use of `DATABASE_URL` is `--publish` (below), after the run. With `--prepare` (always used in `eval.yml`) it:
 
 1. Applies migrations.
 2. Empties every table except `schema_migrations`, `eval_cases`, `eval_runs` and `eval_results`. Run history is kept so "change vs previous run" still works.
@@ -110,8 +110,13 @@ python -m app.reports.eval_runner --prepare --cases data/seed/eval_cases.yaml --
 | `--pause` | 2 s | Wait between cases, for free-tier rate limits (`429`s become `error` outcomes) |
 | `--report` | `reports/` | Folder for `eval-YYYY-MM-DD.md` (the run's date in Nepal; a second run that day replaces the file, both stay in `eval_runs`) |
 | `--git-sha` | none | Commit shown in the report |
+| `--publish` | off | After the run, copy it to `DATABASE_URL` for Admin (below); refused without `DATABASE_URL` |
 
 Questions are answered by the same `answer_question` as `POST /chat` but are **not logged** (no `question_log` rows or groups); each case gets its own session id, so daily limits never apply. Each result stores the reply text, both confidences and `notes` (failed checks, the fallback reason, and the draft's verdict when it was graded). The run stores the model, embedding model, thresholds and clock it used (never secrets).
+
+#### Publishing
+
+Runs live in the test database, which the server doesn't read. With `--publish` (set in `eval.yml` when the `DATABASE_URL` secret exists), the finished run is copied to the production database in one transaction: the `eval_runs` row (same id, totals, settings) and one `eval_results` row per case. Cases are matched by `slug`, and a case production doesn't have yet is added as a manual case. Nothing else is read or changed there. Results of cases from approval (no slug) are left out, since their ids only exist in the test database. Publishing the same run again does nothing. Admin reads runs with `GET /admin/reports/eval` (`docs/api.md`).
 
 Optional `--judge` flag: an LLM judge adds a note on semantic correctness for human review. It never changes the rule-based verdict.
 
