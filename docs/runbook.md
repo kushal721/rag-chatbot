@@ -15,7 +15,7 @@ When something breaks. Start with Render logs (each question logs outcome, laten
 | Embedding dimension error on insert | `EMBEDDING_DIM` ≠ `vector(768)` | Set `EMBEDDING_DIM=768` or write a migration for the new size and re-ingest |
 | Wrong answer reported by a user | Confident-but-wrong case | Find it in Admin (👎 list); fix the document or approve a corrected verified answer; add an eval case; check whether a safety check should have caught it |
 | Evaluation wrong-answer rate went up | Prompt/model/threshold change | Compare runs; revert the change or tighten; record in prompt history |
-| Review queue empty but users complain | Bot disabled or rate limit too low | Admin → Settings; check `MAX_QUESTIONS_PER_SESSION_PER_DAY` |
+| Review queue empty but users complain | Bot switched off (its questions skip the queue) or rate limit too low | Admin → Settings: the bot switch and `MAX_QUESTIONS_PER_SESSION_PER_DAY` |
 | Bot gave one trek's answer to a question about another | Alias missing in `entities` (`app/business.json`), so the entity guard couldn't tell them apart | Add the alias; add an eval case; check whether the group needs splitting (edit canonical question) |
 | A plain question (e.g. "is wifi available?") always falls back with an SC-3 failure | A too-generic phrase in `live_field_triggers` | Remove or narrow the trigger; add a false-positive test |
 | Approve fails with `422 literal_live_values` | Answer text contains a price/date/seat/discount | Use the suggested placeholder (`{dataset.field:key}`) |

@@ -30,6 +30,7 @@ from app.privacy import client_hash
 from app.repo import Repos
 from app.repo.documents import DocumentRecord
 from app.repo.review import AlreadyApprovedError, GroupDetail
+from app.repo.settings import BOT_ENABLED, bot_enabled
 from app.repo.verified import NotActiveError, Revision, VerifiedAnswer
 
 logger = logging.getLogger(__name__)
@@ -778,3 +779,46 @@ async def retire_document(document_id: uuid.UUID, request: Request) -> RetireOut
         rechecked=flagged,
         document=_document_out(record, _today(request), uploaded_at=None, chunks=0),
     )
+
+
+# --- Settings (#27) ---------------------------------------------------------------------------
+
+
+class SettingsOut(BaseModel):
+    bot_enabled: bool
+    # Read-only: set as environment variables on the server (docs/setup.md).
+    config: dict[str, int | str]
+
+
+class SettingsIn(BaseModel):
+    bot_enabled: bool
+
+
+def _settings_out(enabled: bool, request: Request) -> SettingsOut:
+    settings: Settings = request.app.state.settings
+    return SettingsOut(
+        bot_enabled=enabled,
+        config={
+            "LLM_PROVIDER": settings.llm_provider,
+            "LLM_MODEL": settings.llm_model,
+            "EMBEDDING_MODEL": settings.embedding_model,
+            "MAX_QUESTIONS_PER_SESSION_PER_DAY": settings.max_questions_per_session_per_day,
+            "MAX_QUESTIONS_PER_IP_PER_DAY": settings.max_questions_per_ip_per_day,
+            "LIVE_DATA_STALE_DAYS": settings.live_data_stale_days,
+            "LOG_RETENTION_DAYS": settings.log_retention_days,
+            "MAX_UPLOAD_MB": settings.max_upload_mb,
+        },
+    )
+
+
+@router.get("/settings")
+async def get_settings(request: Request) -> SettingsOut:
+    return _settings_out(await bot_enabled(_repos(request).settings), request)
+
+
+@router.put("/settings")
+async def put_settings(body: SettingsIn, request: Request) -> SettingsOut:
+    repos = _repos(request)
+    await repos.settings.set(BOT_ENABLED, body.bot_enabled)
+    logger.info("admin settings changed", extra={"bot_enabled": body.bot_enabled})
+    return _settings_out(body.bot_enabled, request)

@@ -11,6 +11,7 @@ import { GroupDetail } from "./pages/GroupDetail";
 import { LiveDataList, LiveDatasetPage } from "./pages/LiveData";
 import { Login } from "./pages/Login";
 import { ReviewQueue } from "./pages/ReviewQueue";
+import { Settings } from "./pages/Settings";
 import { VerifiedDetail, VerifiedList } from "./pages/Verified";
 import { AdminSessionProvider, RETURN_KEY, useAdminSession } from "./session";
 import { AdminStoreProvider } from "./store";
@@ -20,6 +21,7 @@ const NAV = [
   { to: "/admin/verified", label: "Verified answers", match: /^\/admin\/verified/ },
   { to: "/admin/live", label: "Live data", match: /^\/admin\/live/ },
   { to: "/admin/documents", label: "Documents", match: /^\/admin\/documents/ },
+  { to: "/admin/settings", label: "Settings", match: /^\/admin\/settings/ },
 ];
 
 function route(path: string): ReactNode {
@@ -30,6 +32,7 @@ function route(path: string): ReactNode {
   if (p === "/admin/verified") return <VerifiedList />;
   if (p === "/admin/live") return <LiveDataList />;
   if (p === "/admin/documents") return <Documents />;
+  if (p === "/admin/settings") return <Settings />;
   const m = /^\/admin\/(groups|verified|live)\/([A-Za-z0-9_-]+)$/.exec(p);
   if (m?.[1] === "groups") return <GroupDetail id={m[2]!} />;
   if (m?.[1] === "verified") return <VerifiedDetail id={m[2]!} />;

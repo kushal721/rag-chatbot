@@ -5,7 +5,7 @@ This document defines exactly how a question becomes an answer, a clarification 
 ## 1. Overview
 
 ```
- 0. validate · rate-limit · mask PII
+ 0. validate · bot switched off? → fallback · rate-limit · mask PII
  1. embed question
  2. verified answer strong match + entity guard "same"? ──yes──► fill placeholders ─► outcome "verified" (confidence 100)
         │ no
@@ -150,6 +150,7 @@ The public response **never** contains confidence, checks, drafts or reasons.
 
 | Value | When |
 |---|---|
+| `bot_disabled` | Step 0: the bot is switched off (Admin → Settings, `settings.bot_enabled = false`): the fallback message with the contact line, no related questions, no embedding or LLM call; logged but not grouped, so it stays out of the review queue |
 | `no_relevant_context` | Step 3: nothing relevant, LLM skipped |
 | `invalid_llm_output` | Step 4: invalid JSON after the retry |
 | `low_confidence` | Final confidence below 100 |

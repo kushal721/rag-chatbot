@@ -82,7 +82,8 @@ Every admin route except login answers `401` with `WWW-Authenticate: Bearer` whe
 | `GET /admin/reports/live?from=2027-01-01&to=2027-01-31` or `?last_n=500` | Live report JSON (`&format=md\|csv` to export) |
 | `GET /admin/reports/eval` · `GET /admin/reports/eval/{run_id}` | Evaluation runs |
 | `GET /admin/insights?days=30` | Top questions, unmet demand, topics, trends, busiest hours |
-| `GET/PUT /admin/settings` `{bot_enabled}` | Settings |
+| `GET /admin/settings` | `{bot_enabled, config}`: `bot_enabled` (unset = on); `config` read-only server settings (LLM provider and model, embedding model, daily question limits, `LIVE_DATA_STALE_DAYS`, `LOG_RETENTION_DAYS`, `MAX_UPLOAD_MB`; never secrets) |
+| `PUT /admin/settings` `{bot_enabled}` | Switch the bot off or on → the settings. Off, `POST /chat` answers every question with the fallback and contact line (`docs/answer-pipeline.md` §3, `bot_disabled`) |
 
 Template validation error (`answer-pipeline.md` §6):
 

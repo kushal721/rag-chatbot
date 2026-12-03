@@ -124,6 +124,7 @@ class FakeApi {
     departures: [],
   };
   liveHistory: LiveHistoryOut[] = [];
+  botEnabled = true;
 
   private chain(id: string): VerifiedOut[] {
     const byId = new Map(this.verified.map((v) => [v.id, v]));
@@ -163,6 +164,10 @@ class FakeApi {
       if (verified[2] === "retire") found.status = "retired";
       if (verified[2] === "rechecked") Object.assign(found, { needs_recheck: false, recheck_reason: null });
       return json(this.detail(found.id));
+    }
+    if (path === "/admin/settings") {
+      if (method === "PUT") this.botEnabled = (body as { bot_enabled: boolean }).bot_enabled;
+      return json({ bot_enabled: this.botEnabled, config: { MAX_QUESTIONS_PER_SESSION_PER_DAY: 30, LLM_MODEL: "" } });
     }
     if (path === "/admin/live") return json({ items: this.liveSets, service_account_email: "sync@demo.iam.gserviceaccount.com" });
     const sheet = /^\/admin\/live\/(\w+)\/(sheet|sheet\/sync|sync-log)(?:\?dry_run=(\w+))?$/.exec(path);
@@ -337,6 +342,12 @@ describe("view-only demo (signed out)", () => {
     const table = await screen.findByRole("table");
     expect(within(table).getByText(/departures langtang-2027-03-28 was deleted/)).toBeInTheDocument();
     expect(within(table).getByText(/review date 2026-11-30 passed/)).toBeInTheDocument();
+  });
+
+  it("shows the settings with the switch disabled", async () => {
+    visit("/admin/settings");
+    expect(await screen.findByText("LIVE_DATA_STALE_DAYS")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Switch the bot off" })).toBeDisabled();
   });
 
   it("documents mark the old booking policy as expired", async () => {
@@ -646,6 +657,20 @@ describe("signed in", () => {
     await user.click(screen.getByRole("button", { name: "Unlink" }));
     expect(await screen.findByText("Unlinked. The rows are editable here now.")).toBeInTheDocument();
     expect(await screen.findByLabelText("Sheet link")).toBeInTheDocument();
+  });
+
+  it("switches the bot off and on", async () => {
+    const user = userEvent.setup();
+    visit("/admin/settings");
+    await signIn(user);
+    expect(await screen.findByText("MAX_QUESTIONS_PER_SESSION_PER_DAY")).toBeInTheDocument();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: "Switch the bot off" }));
+    expect(await screen.findByText(/The bot is off/)).toBeInTheDocument();
+    expect(api.botEnabled).toBe(false);
+    await user.click(await screen.findByRole("button", { name: "Switch the bot on" }));
+    expect(await screen.findByText("The bot is answering again.")).toBeInTheDocument();
+    expect(api.botEnabled).toBe(true);
   });
 
   it("keeps sheet-linked data read-only", async () => {
