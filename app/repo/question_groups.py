@@ -94,6 +94,10 @@ class QuestionGroupsRepo(Protocol):
 
     async def get(self, group_id: uuid.UUID) -> QuestionGroup | None: ...
 
+    async def flag_thumbs_down(self, group_id: uuid.UUID) -> None:
+        """SC-4: status `needs_review` and flag `thumbs_down`, whatever the status was."""
+        ...
+
 
 def _group(row: Mapping[str, Any]) -> QuestionGroup:
     return QuestionGroup(
@@ -243,3 +247,16 @@ class PgQuestionGroupsRepo:
             )
             row = await cur.fetchone()
         return None if row is None else _group(row)
+
+    async def flag_thumbs_down(self, group_id: uuid.UUID) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                """
+                update question_groups set
+                  review_status = 'needs_review',
+                  flags = case when 'thumbs_down' = any(flags) then flags
+                               else array_append(flags, 'thumbs_down') end
+                where id = %s
+                """,
+                (group_id,),
+            )

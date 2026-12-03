@@ -14,7 +14,10 @@ docs/answer-pipeline.md step 7:
 import logging
 import uuid
 from collections.abc import Mapping, Sequence
+from datetime import timedelta
+from typing import Literal
 
+from app.clock import Clock
 from app.config import Settings
 from app.pipeline.answer import PipelineResult
 from app.pipeline.entities import compare, extract_entities
@@ -26,6 +29,7 @@ from app.repo.settings import Json
 logger = logging.getLogger(__name__)
 
 GROUP_CANDIDATES = 5
+FEEDBACK_WINDOW = timedelta(hours=24)  # docs/api.md: only answers shown in the last 24 h
 
 
 def checks_json(result: PipelineResult) -> Json:
@@ -175,3 +179,20 @@ async def log_result(
             exc_info=True,
             extra={"public_id": str(result.public_id), "error": type(exc).__name__},
         )
+
+
+async def record_feedback(
+    public_id: uuid.UUID, value: Literal[1, -1], *, repos: Repos, clock: Clock
+) -> bool:
+    """POST /feedback: store the vote on a shown answer from the last 24 h (the last vote
+    wins). A 👎 puts its group in the review queue whatever its confidence (SC-4); a later 👍
+    doesn't remove the flag, which only the reviewer clears. False when there is no such
+    answer (unknown, too old, or not a shown answer)."""
+    since = clock.now() - FEEDBACK_WINDOW
+    target = await repos.question_log.set_feedback(public_id, value, since=since)
+    if target is None:
+        return False
+    if value == -1 and target.group_id is not None:
+        await repos.question_groups.flag_thumbs_down(target.group_id)
+    logger.info("feedback recorded", extra={"value": value, "grouped": target.group_id is not None})
+    return True

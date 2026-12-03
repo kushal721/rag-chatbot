@@ -10,7 +10,12 @@ from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
 from app.repo.db import create_pool
-from app.repo.question_groups import LatestAnswer, PgQuestionGroupsRepo, QuestionGroupsRepo
+from app.repo.question_groups import (
+    LatestAnswer,
+    PgQuestionGroupsRepo,
+    QuestionGroupsRepo,
+    ReviewStatus,
+)
 from app.repo.verified import NewVerifiedAnswer, PgVerifiedAnswersRepo
 from tests.fakes import (
     KATHMANDU,
@@ -151,6 +156,16 @@ class QuestionGroupsContract:
         )
         group = await repo.get(group_id)
         assert group is not None and group.last_asked == NOW
+
+    @pytest.mark.parametrize("status", ["no_action", "approved", "out_of_scope"])
+    async def test_flag_thumbs_down(self, repo: QuestionGroupsRepo, status: ReviewStatus) -> None:
+        group_id = await repo.create("q", axis(0), latest(), status)
+        await repo.flag_thumbs_down(group_id)
+        await repo.flag_thumbs_down(group_id)  # the flag is added once
+        group = await repo.get(group_id)
+        assert group is not None
+        assert (group.review_status, group.flags) == ("needs_review", ("thumbs_down",))
+        assert group.ask_count == 1
 
 
 class TestFakeQuestionGroupsRepo(QuestionGroupsContract):

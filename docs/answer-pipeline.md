@@ -123,7 +123,7 @@ Each check is a pure function returning `CheckResult(passed: bool, cap: int | No
 | **SC-1 Citation** | If confidence is 100: `cited_sources` is non-empty and every ID exists in this request's context | 90 |
 | **SC-2 Grounding** | Every number, amount, duration, date and quoted term in `answer` appears in the text of the cited sources (normalised: "10 days" ≈ "10-day", "USD 950" ≈ "$950" ≈ "950 USD") | 80 |
 | **SC-3 Live data** | Every price, fee, date, seat count or discount in `answer` matches a value from a live-data tool result (`L#`) or filled placeholder in **this** request. Also fails if the question asks for a live value (detected by `live_field_triggers`, see below) but this request used no live data: no live tool call and no filled placeholder | 70 |
-| **SC-4 Feedback** | After the fact: a 👎 on a shown answer puts its group in the review queue (status `needs_review`, flag `thumbs_down`) regardless of confidence | — |
+| **SC-4 Feedback** | After the fact: a 👎 on a shown answer puts its group in the review queue (status `needs_review`, flag `thumbs_down`) regardless of confidence or current status, also `approved` and `out_of_scope`. A later 👍 on the same answer doesn't remove the flag | — |
 
 Clarifying questions are checked by SC-2 too (they must not introduce facts). A clarifying question usually cites nothing, so it is checked against every source in the request ("SC-2 clarification").
 

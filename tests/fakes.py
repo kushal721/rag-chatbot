@@ -35,7 +35,7 @@ from app.repo.live_data import (
     UnknownDatasetError,
 )
 from app.repo.question_groups import GroupCandidate, LatestAnswer, QuestionGroup, ReviewStatus
-from app.repo.question_log import NewLogEntry
+from app.repo.question_log import SHOWN_OUTCOMES, FeedbackTarget, NewLogEntry
 from app.repo.retrieval import ChunkHit
 from app.repo.settings import Json
 from app.repo.verified import NewVerifiedAnswer, NotActiveError, VerifiedAnswer, VerifiedMatch
@@ -136,6 +136,7 @@ class FakeQuestionLogRepo:
         self.rows: list[FakeLogRow] = []  # what count_questions sees
         self.entries: dict[int, NewLogEntry] = {}  # inserted rows by internal id
         self.group_ids: dict[int, uuid.UUID] = {}
+        self.feedback: dict[int, int] = {}
 
     def add(self, row: FakeLogRow) -> None:
         """Test helper: a row that only counts toward the limits."""
@@ -154,6 +155,15 @@ class FakeQuestionLogRepo:
     async def set_group(self, log_id: int, group_id: uuid.UUID) -> None:
         if log_id in self.entries:
             self.group_ids[log_id] = group_id
+
+    async def set_feedback(
+        self, public_id: uuid.UUID, value: int, *, since: datetime
+    ) -> FeedbackTarget | None:
+        for log_id, e in self.entries.items():
+            if e.public_id == public_id and e.created_at >= since and e.outcome in SHOWN_OUTCOMES:
+                self.feedback[log_id] = value
+                return FeedbackTarget(log_id, self.group_ids.get(log_id))
+        return None
 
     async def count_questions(
         self, *, since: datetime, session_id: str | None = None, client_hash: str | None = None
@@ -592,6 +602,13 @@ class FakeQuestionGroupsRepo:
 
     async def get(self, group_id: uuid.UUID) -> QuestionGroup | None:
         return self.groups.get(group_id)
+
+    async def flag_thumbs_down(self, group_id: uuid.UUID) -> None:
+        g = self.groups.get(group_id)
+        if g is None:
+            return
+        flags = g.flags if "thumbs_down" in g.flags else (*g.flags, "thumbs_down")
+        self.groups[group_id] = dataclasses.replace(g, review_status="needs_review", flags=flags)
 
 
 @dataclass(frozen=True)

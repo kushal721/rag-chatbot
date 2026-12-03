@@ -39,6 +39,9 @@ Starter questions for the chat UI: the most-asked approved groups first, then `s
 
 ### `POST /feedback`
 `{ "log_id": "0b7e…", "value": 1 }` (`1` = 👍, `-1` = 👎) → `200 {"ok": true}`. Only for answers shown in the last 24 h; one vote per log id (last wins).
+- "Shown" means `type` `answer` or `verified`; fallbacks, clarifications, limit and error replies can't be rated.
+- Unknown, older than 24 h or not a shown answer → `404` (the same reply for all three). `value` other than the integers `1` / `-1` → `422`. Database unavailable → `503`.
+- 👎 puts the answer's group in the review queue (`answer-pipeline.md` SC-4). Changing the vote to 👍 later keeps the flag; the reviewer clears it.
 
 ## Admin — `Authorization: Bearer <admin token>`
 
