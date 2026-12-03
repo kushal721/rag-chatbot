@@ -1,14 +1,34 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { usePageTitle } from "../../pages/usePageTitle";
 import { Link } from "../../router";
-import { isStale, rowProblems, STALE_DAYS } from "../liveData";
-import { useAdminStore } from "../store";
+import { AdminApiError } from "../api";
+import { rowProblems, STALE_DAYS } from "../liveData";
+import { RowFieldError, useLiveSource, useLoad, type ImportResult } from "../source";
+import { EditError, useAdminStore } from "../store";
 import type { LiveDataset, LiveRow } from "../types";
-import { daysAgo, EditButton, Feedback, Panel, Time, useEdit } from "../ui";
+import { daysAgo, EditButton, Panel, Time } from "../ui";
+
+function message(e: unknown): string {
+  if (e instanceof EditError || e instanceof AdminApiError || e instanceof RowFieldError) return e.message;
+  throw e;
+}
+
+function Failed({ error, retry }: { error: string; retry: () => void }) {
+  return (
+    <p className="form-error" role="alert">
+      {error}{" "}
+      <button type="button" className="link-button" onClick={retry}>
+        Try again
+      </button>
+    </p>
+  );
+}
 
 export function LiveDataList() {
   usePageTitle("Live data · Admin");
   const { state } = useAdminStore();
+  const source = useLiveSource();
+  const sets = useLoad(() => source.list(), [source]);
   return (
     <>
       <h1 className="admin__title">Live data</h1>
@@ -16,31 +36,63 @@ export function LiveDataList() {
         Prices, departures, offers and fees change often, so the bot reads them only from here,
         never from documents. Each data set is edited here or linked to a Google Sheet.
       </p>
-      <ul className="dataset-grid">
-        {state.datasets.map((d) => (
-          <li key={d.name} className="dataset-card">
-            <h2 className="dataset-card__title">
-              <Link to={`/admin/live/${d.name}`}>{d.title}</Link>
-            </h2>
-            <p className="muted small">{d.description}</p>
-            <p className="dataset-card__meta">
-              {d.rows.length} rows · {d.source === "sheet" ? "Google Sheet" : "Edited here"} ·
-              updated {daysAgo(d.updated_at, state.now)}
-              {isStale(d, state.now) && <span className="pill pill--warn">Stale</span>}
-            </p>
-          </li>
-        ))}
-      </ul>
+      {sets.error ? (
+        <Failed error={sets.error} retry={sets.reload} />
+      ) : !sets.data ? (
+        <p className="muted" role="status">
+          Loading…
+        </p>
+      ) : sets.data.length === 0 ? (
+        <p className="empty">No live data sets yet.</p>
+      ) : (
+        <ul className="dataset-grid">
+          {sets.data.map((d) => (
+            <li key={d.name} className="dataset-card">
+              <h2 className="dataset-card__title">
+                <Link to={`/admin/live/${d.name}`}>{d.title}</Link>
+              </h2>
+              <p className="muted small">{d.description}</p>
+              <p className="dataset-card__meta">
+                {d.rows} rows · {d.source === "sheet" ? "Google Sheet" : "Edited here"} · updated{" "}
+                {daysAgo(d.updated_at, source.live ? new Date().toISOString() : state.now)}
+                {d.stale && <span className="pill pill--warn">Stale</span>}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
     </>
   );
 }
 
+function download(filename: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 export function LiveDatasetPage({ name }: { name: string }) {
-  const { state, edits } = useAdminStore();
-  const dataset = state.datasets.find((d) => d.name === name);
-  usePageTitle(`${dataset?.title ?? "Not found"} · Live data · Admin`);
+  const { state } = useAdminStore();
+  const source = useLiveSource();
+  const loaded = useLoad(() => source.dataset(name), [source, name]);
+  const dataset = loaded.data?.dataset;
+  usePageTitle(`${dataset?.title ?? "Live data"} · Live data · Admin`);
   const [editing, setEditing] = useState<string | null>(null); // a row key, or "" for a new row
-  const { error, done, run } = useEdit();
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const now = source.live ? new Date().toISOString() : state.now;
+
+  if (loaded.error) return <Failed error={loaded.error} retry={loaded.reload} />;
+  if (loaded.loading && !loaded.data) {
+    return (
+      <p className="muted" role="status">
+        Loading…
+      </p>
+    );
+  }
   if (!dataset) {
     return (
       <>
@@ -52,6 +104,21 @@ export function LiveDatasetPage({ name }: { name: string }) {
   const linked = dataset.source === "sheet";
   const columns = [dataset.key_field, ...dataset.fields.map((f) => f.name)];
 
+  const act = async (f: () => Promise<void>, ok: string) => {
+    setError(null);
+    setDone(null);
+    try {
+      await f();
+      setDone(ok);
+      loaded.reload();
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+
+  const exportCsv = () =>
+    act(async () => download(`${dataset.name}.csv`, await source.exportCsv(dataset.name)), "Exported.");
+
   return (
     <>
       <p className="breadcrumb">
@@ -60,10 +127,8 @@ export function LiveDatasetPage({ name }: { name: string }) {
       <h1 className="admin__title">{dataset.title}</h1>
       <p className="muted">{dataset.description}</p>
       <p>
-        Updated <Time iso={dataset.updated_at} /> ({daysAgo(dataset.updated_at, state.now)})
-        {isStale(dataset, state.now) && (
-          <span className="pill pill--warn">Stale: older than {STALE_DAYS} days</span>
-        )}
+        Updated <Time iso={dataset.updated_at} /> ({daysAgo(dataset.updated_at, now)})
+        {loaded.data?.stale && <span className="pill pill--warn">Stale: older than {STALE_DAYS} days</span>}
       </p>
       {linked && (
         <p className="note">
@@ -75,11 +140,16 @@ export function LiveDatasetPage({ name }: { name: string }) {
       <Panel
         title="Rows"
         actions={
-          !linked && (
-            <EditButton className="button button--ghost" onClick={() => setEditing("")} disabled={editing !== null}>
-              Add row
-            </EditButton>
-          )
+          <div className="actions">
+            <button type="button" className="button button--ghost" onClick={() => void exportCsv()}>
+              Export CSV
+            </button>
+            {!linked && (
+              <EditButton className="button button--ghost" onClick={() => setEditing("")} disabled={editing !== null}>
+                Add row
+              </EditButton>
+            )}
+          </div>
         }
       >
         <div className="table-wrap">
@@ -106,7 +176,18 @@ export function LiveDatasetPage({ name }: { name: string }) {
               {dataset.rows.map((row) => {
                 const key = row[dataset.key_field] ?? "";
                 return editing === key ? (
-                  <RowForm key={key} dataset={dataset} row={row} onDone={() => setEditing(null)} />
+                  <RowForm
+                    key={key}
+                    dataset={dataset}
+                    row={row}
+                    onCancel={() => setEditing(null)}
+                    onSaved={() => {
+                      setEditing(null);
+                      setError(null);
+                      setDone(`Saved ${key}.`);
+                      loaded.reload();
+                    }}
+                  />
                 ) : (
                   <tr key={key}>
                     {columns.map((c) => (
@@ -120,7 +201,7 @@ export function LiveDatasetPage({ name }: { name: string }) {
                         <EditButton
                           className="link-button link-button--danger"
                           aria-label={`Delete ${key}`}
-                          onClick={() => run(() => edits.deleteRow(dataset.name, key), `Deleted ${key}.`)}
+                          onClick={() => void act(() => source.deleteRow(dataset.name, key), `Deleted ${key}.`)}
                         >
                           Delete
                         </EditButton>
@@ -129,12 +210,35 @@ export function LiveDatasetPage({ name }: { name: string }) {
                   </tr>
                 );
               })}
-              {editing === "" && <RowForm dataset={dataset} row={null} onDone={() => setEditing(null)} />}
+              {editing === "" && (
+                <RowForm
+                  dataset={dataset}
+                  row={null}
+                  onCancel={() => setEditing(null)}
+                  onSaved={(key) => {
+                    setEditing(null);
+                    setError(null);
+                    setDone(`Added ${key}.`);
+                    loaded.reload();
+                  }}
+                />
+              )}
             </tbody>
           </table>
         </div>
-        <Feedback error={error} done={done} />
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        {done && (
+          <p className="form-done" role="status">
+            {done}
+          </p>
+        )}
       </Panel>
+
+      {!linked && <ImportPanel dataset={dataset} onApplied={loaded.reload} />}
 
       <Panel title="Change history">
         {dataset.history.length === 0 ? (
@@ -156,7 +260,8 @@ export function LiveDatasetPage({ name }: { name: string }) {
 }
 
 function ChangedFields({ before, after }: { before: LiveRow; after: LiveRow }) {
-  const changed = Object.keys(after).filter((k) => before[k] !== after[k]);
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+  const changed = keys.filter((k) => before[k] !== after[k]);
   return (
     <ul className="plain-list small">
       {changed.map((k) => (
@@ -168,20 +273,42 @@ function ChangedFields({ before, after }: { before: LiveRow; after: LiveRow }) {
   );
 }
 
-function RowForm({ dataset, row, onDone }: { dataset: LiveDataset; row: LiveRow | null; onDone: () => void }) {
-  const { edits } = useAdminStore();
+function RowForm({
+  dataset,
+  row,
+  onCancel,
+  onSaved,
+}: {
+  dataset: LiveDataset;
+  row: LiveRow | null;
+  onCancel: () => void;
+  onSaved: (key: string) => void;
+}) {
+  const source = useLiveSource();
   const columns = [dataset.key_field, ...dataset.fields.map((f) => f.name)];
   const [values, setValues] = useState<LiveRow>(() => Object.fromEntries(columns.map((c) => [c, row?.[c] ?? ""])));
   const [touched, setTouched] = useState(false);
-  const { error, run } = useEdit();
-  const problems = touched ? rowProblems(dataset.fields, dataset.key_field, values) : {};
+  const [error, setError] = useState<{ column: string | null; message: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  // The demo checks types in the browser; the API parses them itself ("USD 1,350" is fine there).
+  const problems: Record<string, string> = touched && !source.live ? rowProblems(dataset.fields, dataset.key_field, values) : {};
+  if (error?.column) problems[error.column] = error.message;
   const formId = `row-${dataset.name}-${row?.[dataset.key_field] ?? "new"}`;
 
-  const save = (event: FormEvent) => {
+  const save = async (event: FormEvent) => {
     event.preventDefault();
     setTouched(true);
+    setError(null);
     const trimmed = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.trim()]));
-    if (run(() => edits.upsertRow(dataset.name, trimmed, row?.[dataset.key_field] ?? null))) onDone();
+    setBusy(true);
+    try {
+      await source.putRow(dataset, trimmed, row?.[dataset.key_field] ?? null);
+      onSaved(trimmed[dataset.key_field] ?? "");
+    } catch (e) {
+      setError({ column: e instanceof RowFieldError ? e.column : null, message: message(e) });
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -201,16 +328,122 @@ function RowForm({ dataset, row, onDone }: { dataset: LiveDataset; row: LiveRow 
         </td>
       ))}
       <td className="row-actions">
-        <form id={formId} onSubmit={save}>
-          <button type="submit" className="link-button">
+        <form id={formId} onSubmit={(e) => void save(e)}>
+          <button type="submit" className="link-button" disabled={busy}>
             Save
           </button>
-          <button type="button" className="link-button" onClick={onDone}>
+          <button type="button" className="link-button" onClick={onCancel}>
             Cancel
           </button>
         </form>
-        {error && <span className="form-error small">{error}</span>}
+        {error && !error.column && <span className="form-error small">{error.message}</span>}
       </td>
     </tr>
+  );
+}
+
+function ImportPanel({ dataset, onApplied }: { dataset: LiveDataset; onApplied: () => void }) {
+  const { canEdit } = useAdminStore();
+  const source = useLiveSource();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<ImportResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const run = async (dryRun: boolean) => {
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    try {
+      const result = await source.importCsv(dataset.name, file, dryRun);
+      if (dryRun || !result.applied) {
+        setPreview(result);
+      } else {
+        const { added, changed, unchanged } = result.counts;
+        setDone(`Imported: ${added} added, ${changed} changed, ${unchanged} unchanged.`);
+        setPreview(null);
+        setFile(null);
+        if (fileRef.current) fileRef.current.value = "";
+        onApplied();
+      }
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changes = preview ? preview.counts.added + preview.counts.changed : 0;
+  const columns = [dataset.key_field, ...dataset.fields.map((f) => f.name)].join(", ");
+
+  return (
+    <Panel title="Import CSV">
+      <p className="muted small">
+        Columns: {columns}. Rows are added or updated by {dataset.key_field}; rows not in the file
+        are kept. Nothing is written until every row is valid.
+      </p>
+      {canEdit ? (
+        <>
+          <label className="field">
+            <span className="field__label">CSV file</span>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".csv,text/csv"
+              onChange={(e) => {
+                setFile(e.target.files?.[0] ?? null);
+                setPreview(null);
+              }}
+            />
+          </label>
+          <div className="actions">
+            <button type="button" className="button button--ghost" disabled={!file || busy} onClick={() => void run(true)}>
+              Check file
+            </button>
+            {preview && preview.problems.length === 0 && changes > 0 && (
+              <button type="button" className="button button--primary" disabled={busy} onClick={() => void run(false)}>
+                Apply {changes} change{changes === 1 ? "" : "s"}
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <p className="muted small">Signed in, admins check a CSV file and then apply it.</p>
+      )}
+      {preview && (
+        <div role="status">
+          <p>
+            {preview.counts.added} to add, {preview.counts.changed} to change, {preview.counts.unchanged} unchanged.
+            {preview.problems.length === 0 && changes === 0 && " Nothing to import."}
+          </p>
+          {preview.problems.length > 0 && (
+            <div className="issues">
+              <p className="form-error">Fix these rows and check the file again:</p>
+              <ul>
+                {preview.problems.map((p, i) => (
+                  <li key={i}>
+                    Line {p.line}
+                    {p.column && `, ${p.column}`}: {p.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      {done && (
+        <p className="form-done" role="status">
+          {done}
+        </p>
+      )}
+    </Panel>
   );
 }

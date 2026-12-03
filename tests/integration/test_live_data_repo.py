@@ -1,6 +1,9 @@
 """LiveDataRepo contract on the fake and on Postgres (same tests for both)."""
 
-from collections.abc import AsyncIterator
+import dataclasses
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from datetime import UTC, datetime
 
 import pytest
 from psycopg import AsyncConnection
@@ -14,8 +17,19 @@ from app.repo.live_data import (
     LiveDataRepo,
     PgLiveDataRepo,
     UnknownDatasetError,
+    changed_fact_ids,
 )
-from tests.fakes import FakeLiveDataRepo
+from app.repo.question_log import NewLogEntry
+from tests.fakes import (
+    FakeLiveDataRepo,
+    FakeQuestionGroup,
+    FakeQuestionGroupsRepo,
+    FakeQuestionLogRepo,
+)
+
+# A group whose latest answer used these live facts; whether a group is stale.
+LoggedGroup = Callable[[Sequence[str]], Awaitable[uuid.UUID]]
+IsStale = Callable[[uuid.UUID], Awaitable[bool]]
 
 PRICES = DatasetDef(
     name="trek_prices",
@@ -35,7 +49,7 @@ ABC = {"trek_name": "Annapurna Base Camp", "price_usd": 950, "days": 10}
 
 
 class LiveDataContract:
-    """Subclasses provide a `repo` fixture."""
+    """Subclasses provide `repo`, `logged_group` and `is_stale` fixtures."""
 
     async def test_create_and_get_dataset(self, repo: LiveDataRepo) -> None:
         created = await repo.create_dataset(PRICES)
@@ -119,11 +133,106 @@ class LiveDataContract:
         assert dict(fact.values) == values
         assert isinstance(fact.values["days"], int)
 
+    async def test_count_rows(self, repo: LiveDataRepo) -> None:
+        await repo.create_dataset(PRICES)
+        await repo.create_dataset(OFFERS)
+        await repo.upsert_fact("trek_prices", "abc", ABC, "seed")
+        await repo.upsert_fact("trek_prices", "ebc", ABC, "seed")
+        assert await repo.count_rows() == {"offers": 0, "trek_prices": 2}
+
+    async def test_change_marks_groups_that_used_it_stale(
+        self, repo: LiveDataRepo, logged_group: LoggedGroup, is_stale: IsStale
+    ) -> None:
+        await repo.create_dataset(PRICES)
+        await repo.upsert_fact("trek_prices", "abc", ABC, "seed")
+        await repo.upsert_fact("trek_prices", "ebc", ABC, "seed")
+        price = await logged_group(["trek_prices:abc:price_usd"])
+        days = await logged_group(["trek_prices:abc:days"])
+        other = await logged_group(["trek_prices:ebc:price_usd"])
+        nothing = await logged_group([])
+
+        await repo.upsert_fact("trek_prices", "abc", ABC, "admin")  # unchanged
+        assert not await is_stale(price)
+        await repo.upsert_fact("trek_prices", "abc", {**ABC, "price_usd": 990}, "admin")
+        assert [await is_stale(g) for g in (price, days, other, nothing)] == [
+            True,
+            False,
+            False,
+            False,
+        ]
+        await repo.delete_fact("trek_prices", "ebc", "admin")
+        assert await is_stale(other)
+        assert not await is_stale(days)
+
+
+def test_changed_fact_ids() -> None:
+    assert changed_fact_ids("p", "abc", ABC, {**ABC, "days": 11, "price_usd": 950}) == [
+        "p:abc:days"
+    ]
+    assert changed_fact_ids("p", "abc", None, {"days": 1}) == ["p:abc:days"]
+    assert changed_fact_ids("p", "abc", {"a": 1, "b": 2}, None) == ["p:abc:a", "p:abc:b"]
+    assert changed_fact_ids("p", "abc", {"a": 1}, {"b": 1}) == ["p:abc:a", "p:abc:b"]
+    assert changed_fact_ids("p", "abc", ABC, dict(ABC)) == []
+
+
+def log_entry(facts: Sequence[str]) -> NewLogEntry:
+    return NewLogEntry(
+        public_id=uuid.uuid4(),
+        created_at=datetime(2027, 1, 9, tzinfo=UTC),
+        session_id=None,
+        client_hash=None,
+        question_masked="How much is ABC?",
+        outcome="answered",
+        llm_confidence=100,
+        final_confidence=100,
+        checks=None,
+        draft_answer="USD 950",
+        answer_shown="USD 950",
+        sources=None,
+        live_facts_used=list(facts),
+        fallback_reason=None,
+        model="fake",
+        latency_ms=1,
+    )
+
 
 class TestFakeLiveDataRepo(LiveDataContract):
     @pytest.fixture
-    def repo(self) -> LiveDataRepo:
-        return FakeLiveDataRepo()
+    def fake(self) -> FakeLiveDataRepo:
+        fake = FakeLiveDataRepo()
+        fake.groups = FakeQuestionGroupsRepo()
+        fake.log = FakeQuestionLogRepo()
+        return fake
+
+    @pytest.fixture
+    def repo(self, fake: FakeLiveDataRepo) -> LiveDataRepo:
+        return fake
+
+    @pytest.fixture
+    def logged_group(self, fake: FakeLiveDataRepo) -> LoggedGroup:
+        assert fake.groups is not None and fake.log is not None
+        groups, log = fake.groups, fake.log
+
+        async def add(facts: Sequence[str]) -> uuid.UUID:
+            group = FakeQuestionGroup("How much is ABC?")
+            groups.add(group)
+            log_id = await log.insert(log_entry(facts))
+            groups.groups[group.id] = dataclasses.replace(
+                groups.groups[group.id], latest_log_id=log_id
+            )
+            return group.id
+
+        return add
+
+    @pytest.fixture
+    def is_stale(self, fake: FakeLiveDataRepo) -> IsStale:
+        assert fake.groups is not None
+        groups = fake.groups
+
+        async def stale(group_id: uuid.UUID) -> bool:
+            return groups.groups[group_id].latest_answer_stale
+
+        return stale
 
 
 class TestPgLiveDataRepo(LiveDataContract):
@@ -137,3 +246,40 @@ class TestPgLiveDataRepo(LiveDataContract):
             yield PgLiveDataRepo(pool)
         finally:
             await pool.close()
+
+    @pytest.fixture
+    def logged_group(self, db: AsyncConnection[DictRow]) -> LoggedGroup:
+        async def add(facts: Sequence[str]) -> uuid.UUID:
+            # Raw inserts: this test is about change propagation, not the log or group repos.
+            cur = await db.execute(
+                "insert into question_log (question_masked, outcome, live_facts_used) "
+                "values ('How much is ABC?', 'answered', %s) returning id",
+                (list(facts),),
+            )
+            log = await cur.fetchone()
+            assert log is not None
+            vector = str([1.0] + [0.0] * 767)
+            cur = await db.execute(
+                "insert into question_groups (canonical_question, embedding, review_status, "
+                "latest_log_id) values ('How much is ABC?', %s::vector, 'approved', %s) "
+                "returning id",
+                (vector, log["id"]),
+            )
+            group = await cur.fetchone()
+            assert group is not None
+            group_id: uuid.UUID = group["id"]
+            return group_id
+
+        return add
+
+    @pytest.fixture
+    def is_stale(self, db: AsyncConnection[DictRow]) -> IsStale:
+        async def stale(group_id: uuid.UUID) -> bool:
+            cur = await db.execute(
+                "select latest_answer_stale from question_groups where id = %s", (group_id,)
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            return bool(row["latest_answer_stale"])
+
+        return stale

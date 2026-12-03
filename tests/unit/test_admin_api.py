@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from app.api import admin
+from app.api import admin, admin_live
 from app.api.admin import require_admin
 from app.config import Settings
 from app.main import create_app
@@ -157,16 +157,18 @@ def test_admin_not_configured_is_503() -> None:
 
 
 def test_every_admin_route_requires_the_token() -> None:
-    """Guards the routes added later (#22-#25): only /admin/login may skip require_admin."""
+    """Guards the routes added later (#22-#26): only /admin/login may skip require_admin."""
     assert [r.path for r in admin.login_router.routes if isinstance(r, APIRoute)] == [
         "/admin/login"
     ]
-    assert any(d.dependency is require_admin for d in admin.router.dependencies)
-    for route in admin.router.routes:
-        assert isinstance(route, APIRoute)
-        assert any(d.call is require_admin for d in route.dependant.dependencies), route.path
+    guarded = [admin.router, admin_live.router]
+    for router in guarded:
+        assert any(d.dependency is require_admin for d in router.dependencies)
+        for route in router.routes:
+            assert isinstance(route, APIRoute)
+            assert any(d.call is require_admin for d in route.dependant.dependencies), route.path
     paths = set(create_app(settings()).openapi()["paths"])
     assert {p for p in paths if p.startswith("/admin")} == {
         "/admin/login",
-        *(r.path for r in admin.router.routes if isinstance(r, APIRoute)),
+        *(r.path for router in guarded for r in router.routes if isinstance(r, APIRoute)),
     }

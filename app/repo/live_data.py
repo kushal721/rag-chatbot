@@ -2,8 +2,10 @@
 
 A data set has typed fields; each row (fact) is a key plus a JSON object of field values.
 Every row change is one transaction that writes the row, a history entry (old and new values,
-who) and bumps the data set's `updated_at`. Writing the same values again changes nothing and
-writes no history. Values are validated before they get here (`app/livedata/service.py`).
+who), bumps the data set's `updated_at` and marks the question groups whose latest answer used
+a changed value `latest_answer_stale` (FR-17, docs/live-data.md section 5). Writing the same
+values again changes nothing and writes no history. Values are validated before they get here
+(`app/livedata/service.py`).
 """
 
 import re
@@ -112,6 +114,19 @@ class HistoryEntry:
     changed_at: datetime
 
 
+def changed_fact_ids(
+    dataset: str,
+    key: str,
+    old: Mapping[str, Scalar] | None,
+    new: Mapping[str, Scalar] | None,
+) -> list[str]:
+    """The `dataset:key:field` ids (as in question_log.live_facts_used) whose value differs
+    between `old` and `new`; None is a missing row."""
+    before, after = old or {}, new or {}
+    fields = sorted(f for f in {*before, *after} if before.get(f) != after.get(f))
+    return [f"{dataset}:{key}:{f}" for f in fields]
+
+
 class DatasetExistsError(Exception):
     pass
 
@@ -147,6 +162,10 @@ class LiveDataRepo(Protocol):
 
     async def history(self, dataset: str, *, limit: int = 100) -> list[HistoryEntry]:
         """Changes to a data set, newest first. Raises UnknownDatasetError."""
+        ...
+
+    async def count_rows(self) -> dict[str, int]:
+        """Rows per data set name (every data set, 0 when empty)."""
         ...
 
 
@@ -266,7 +285,7 @@ class PgLiveDataRepo:
                 """,
                 (dataset_id, key, Jsonb(new), changed_by),
             )
-            await self._record_change(conn, dataset_id, key, old, new, changed_by)
+            await self._record_change(conn, dataset_id, dataset, key, old, new, changed_by)
         return "added" if old is None else "changed"
 
     async def delete_fact(self, dataset: str, key: str, changed_by: str) -> bool:
@@ -282,7 +301,9 @@ class PgLiveDataRepo:
             row = await cur.fetchone()
             if row is None:
                 return False
-            await self._record_change(conn, dataset_id, key, row["values"], None, changed_by)
+            await self._record_change(
+                conn, dataset_id, dataset, key, row["values"], None, changed_by
+            )
         return True
 
     async def history(self, dataset: str, *, limit: int = 100) -> list[HistoryEntry]:
@@ -298,6 +319,18 @@ class PgLiveDataRepo:
             )
             rows = await cur.fetchall()
         return [HistoryEntry(**r) for r in rows]
+
+    async def count_rows(self) -> dict[str, int]:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                select d.name, count(f.id) as n
+                from live_datasets d left join live_facts f on f.dataset_id = d.id
+                group by d.name
+                """
+            )
+            rows = await cur.fetchall()
+        return {r["name"]: int(r["n"]) for r in rows}
 
     @staticmethod
     async def _dataset_id(
@@ -319,6 +352,7 @@ class PgLiveDataRepo:
     async def _record_change(
         conn: AsyncConnection[DictRow],
         dataset_id: uuid.UUID,
+        dataset: str,
         key: str,
         old: Mapping[str, Scalar] | None,
         new: Mapping[str, Scalar] | None,
@@ -339,4 +373,14 @@ class PgLiveDataRepo:
         )
         await conn.execute(
             "update live_datasets set updated_at = now() where id = %s", (dataset_id,)
+        )
+        # FR-17: a group's latest answer that used a changed value is out of date.
+        await conn.execute(
+            """
+            update question_groups g set latest_answer_stale = true
+            from question_log l
+            where l.id = g.latest_log_id and not g.latest_answer_stale
+              and l.live_facts_used && %s::text[]
+            """,
+            (changed_fact_ids(dataset, key, old, new),),
         )

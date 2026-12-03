@@ -47,7 +47,8 @@ app/
   clock.py               # Clock protocol + SystemClock (inject; never datetime.now() in logic)
   api/
     chat.py              # POST /chat, POST /feedback
-    admin.py             # /admin/* routes
+    admin.py             # /admin/* routes (login, review, verified, documents)
+    admin_live.py        # /admin/live/* routes (live data, CSV import/export)
     internal.py          # /internal/* (cron-protected jobs)
   pipeline/
     answer.py            # orchestrates the full answer pipeline (docs/answer-pipeline.md)

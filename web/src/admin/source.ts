@@ -4,10 +4,15 @@
  * care which one they use.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { fillTemplate } from "./liveData";
+import { fillTemplate, isStale } from "./liveData";
 import {
   AdminApiError,
   adminFetch,
+  adminFetchText,
+  type ImportOut,
+  type LiveDatasetOut,
+  type LiveHistoryOut,
+  type LiveRowOut,
   groupFromApi,
   type ApproveOut,
   type DocumentOut,
@@ -22,7 +27,16 @@ import {
 } from "./api";
 import { useAdminSession } from "./session";
 import { current, EditError, recheckReason, reviewList, useAdminStore } from "./store";
-import type { QuestionGroup, ReviewList, VerifiedAnswer, VerifiedStatus, VerifiedVersion } from "./types";
+import type {
+  LiveChange,
+  LiveDataset,
+  LiveRow,
+  QuestionGroup,
+  ReviewList,
+  VerifiedAnswer,
+  VerifiedStatus,
+  VerifiedVersion,
+} from "./types";
 
 export interface QueueRow {
   id: string;
@@ -430,4 +444,200 @@ export function useDocumentsSource(): DocumentsSource {
       retire: viewOnly,
     };
   }, [token, signOut, state]);
+}
+
+// --- Live data (#25) ----------------------------------------------------------------------------
+
+export interface DatasetSummary {
+  name: string;
+  title: string;
+  description: string;
+  source: "manual" | "sheet";
+  rows: number;
+  updated_at: string; // as of: last change, or last sync for a sheet
+  stale: boolean;
+}
+
+export interface DatasetView {
+  dataset: LiveDataset; // rows and history as text, like the admin table
+  stale: boolean;
+}
+
+export interface ImportResult {
+  applied: boolean;
+  counts: { added: number; changed: number; unchanged: number };
+  rows: { line: number; key: string; change: "added" | "changed" | "unchanged" }[];
+  problems: { line: number; column: string | null; message: string }[];
+}
+
+export interface LiveSource {
+  live: boolean;
+  list: () => Promise<DatasetSummary[]>;
+  dataset: (name: string) => Promise<DatasetView | null>;
+  /** `originalKey` null = a new row. */
+  putRow: (dataset: LiveDataset, row: LiveRow, originalKey: string | null) => Promise<void>;
+  deleteRow: (name: string, key: string) => Promise<void>;
+  importCsv: (name: string, file: File, dryRun: boolean) => Promise<ImportResult>;
+  exportCsv: (name: string) => Promise<string>;
+}
+
+/** An error about one field of a row (the API's 422 `column`). */
+export class RowFieldError extends Error {
+  constructor(
+    readonly column: string | null,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const text = (values: Record<string, string | number> | null): LiveRow | null =>
+  values === null ? null : Object.fromEntries(Object.entries(values).map(([k, v]) => [k, String(v)]));
+
+function csvCell(value: string): string {
+  return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+/** The same columns the API exports and imports: the key field, then the fields. */
+export function datasetCsv(dataset: LiveDataset): string {
+  const columns = [dataset.key_field, ...dataset.fields.map((f) => f.name)];
+  return [columns, ...dataset.rows.map((r) => columns.map((c) => r[c] ?? ""))]
+    .map((cells) => cells.map(csvCell).join(","))
+    .join("\n")
+    .concat("\n");
+}
+
+export function useLiveSource(): LiveSource {
+  const { token, signOut } = useAdminSession();
+  const { state, edits } = useAdminStore();
+
+  return useMemo<LiveSource>(() => {
+    if (token) {
+      const call = async <T,>(path: string, init?: RequestInit): Promise<T> => {
+        try {
+          return await adminFetch<T>(token, path, init);
+        } catch (e) {
+          if (e instanceof AdminApiError && e.status === 401) signOut();
+          throw e;
+        }
+      };
+      const summary = (d: LiveDatasetOut): DatasetSummary => ({
+        name: d.name,
+        title: d.title,
+        description: d.description ?? "",
+        source: d.source,
+        rows: d.rows,
+        updated_at: d.data_as_of,
+        stale: d.stale,
+      });
+      return {
+        live: true,
+        list: async () => (await call<{ items: LiveDatasetOut[] }>("/admin/live")).items.map(summary),
+        dataset: async (name) => {
+          try {
+            const [rows, history] = await Promise.all([
+              call<{ dataset: LiveDatasetOut; items: LiveRowOut[] }>(`/admin/live/${name}/rows`),
+              call<{ items: LiveHistoryOut[] }>(`/admin/live/${name}/history`),
+            ]);
+            const d = rows.dataset;
+            const changes: LiveChange[] = history.items.map((h) => ({
+              at: h.changed_at,
+              key: h.key,
+              action: h.new_values === null ? "delete" : "upsert",
+              before: text(h.old_values),
+              after: text(h.new_values),
+            }));
+            return {
+              stale: d.stale,
+              dataset: {
+                name: d.name,
+                title: d.title,
+                description: d.description ?? "",
+                key_field: d.key_field,
+                fields: d.fields.map((f) => ({ ...f, unit: f.unit ?? undefined })),
+                source: d.source,
+                updated_at: d.data_as_of,
+                rows: rows.items.map((r) => ({ ...text(r.values), [d.key_field]: r.key })),
+                history: changes,
+              },
+            };
+          } catch (e) {
+            if (e instanceof AdminApiError && e.status === 404) return null;
+            throw e;
+          }
+        },
+        putRow: async (dataset, row, originalKey) => {
+          const keyField = dataset.key_field;
+          const key = (row[keyField] ?? "").trim();
+          if (originalKey === null && dataset.rows.some((r) => r[keyField] === key)) {
+            throw new RowFieldError(keyField, `A row with key ${key} already exists.`);
+          }
+          try {
+            await call(`/admin/live/${dataset.name}/rows/${encodeURIComponent(key)}`, {
+              method: "PUT",
+              body: JSON.stringify({ values: row }),
+            });
+          } catch (e) {
+            if (e instanceof AdminApiError && e.status === 422) {
+              const column = (e.body as { column?: string } | null)?.column ?? null;
+              throw new RowFieldError(column, e.message);
+            }
+            throw e;
+          }
+        },
+        deleteRow: async (name, key) => {
+          await call(`/admin/live/${name}/rows/${encodeURIComponent(key)}`, { method: "DELETE" });
+        },
+        importCsv: async (name, file, dryRun) => {
+          const form = new FormData();
+          form.append("file", file);
+          try {
+            return await call<ImportOut>(`/admin/live/${name}/import?dry_run=${dryRun}`, { method: "POST", body: form });
+          } catch (e) {
+            // Problems found when applying: nothing was written, and the body says why.
+            if (e instanceof AdminApiError && e.status === 422 && (e.body as ImportOut | null)?.problems) {
+              return e.body as ImportOut;
+            }
+            throw e;
+          }
+        },
+        exportCsv: async (name) => {
+          try {
+            return await adminFetchText(token, `/admin/live/${name}/export`);
+          } catch (e) {
+            if (e instanceof AdminApiError && e.status === 401) signOut();
+            throw e;
+          }
+        },
+      };
+    }
+
+    const viewOnly = () => Promise.reject(new EditError("View-only demo: sign in to change live data."));
+    const find = (name: string) => state.datasets.find((d) => d.name === name) ?? null;
+    return {
+      live: false,
+      list: async () =>
+        state.datasets.map((d) => ({
+          name: d.name,
+          title: d.title,
+          description: d.description,
+          source: d.source,
+          rows: d.rows.length,
+          updated_at: d.updated_at,
+          stale: isStale(d, state.now),
+        })),
+      dataset: async (name) => {
+        const d = find(name);
+        return d && { dataset: d, stale: isStale(d, state.now) };
+      },
+      putRow: async (dataset, row, originalKey) => edits.upsertRow(dataset.name, row, originalKey),
+      deleteRow: async (name, key) => edits.deleteRow(name, key),
+      importCsv: viewOnly,
+      exportCsv: async (name) => {
+        const d = find(name);
+        if (!d) throw new EditError(`Unknown data set ${name}.`);
+        return datasetCsv(d);
+      },
+    };
+  }, [token, signOut, state, edits]);
 }

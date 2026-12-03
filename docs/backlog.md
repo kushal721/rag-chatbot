@@ -139,8 +139,8 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #25 feat: live data management API
 `type:feature` `area:livedata` `priority:must` · FR-15, FR-17
-- [ ] Data set create; row CRUD (409 when sheet-linked); history; CSV import (dry run) / export; stale flag
-- [ ] Change propagation: dependent groups → `latest_answer_stale`; tests
+- [x] Data set create; row CRUD (409 when sheet-linked); history; CSV import (dry run) / export; stale flag
+- [x] Change propagation: dependent groups → `latest_answer_stale`; tests
 
 ### #26 feat: Google Sheet link and sync
 `type:feature` `area:livedata` `priority:should` · FR-16, ADR-0006

@@ -48,9 +48,7 @@ function ModeBanner() {
     return (
       <div className="mode mode--edit" role="status">
         <p>
-          <strong>Signed in.</strong> The review queue, verified answers and documents are real
-          and your changes are saved. Live data still shows sample data until its API is
-          connected (#25, #26); changes there stay in this tab.
+          <strong>Signed in.</strong> Everything here is real and your changes are saved.
         </p>
         <button type="button" className="button button--ghost button--small" onClick={signOut}>
           Sign out

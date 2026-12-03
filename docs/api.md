@@ -66,14 +66,14 @@ Every admin route except login answers `401` with `WWW-Authenticate: Bearer` whe
 | `GET /admin/documents` | `{items}`: the newest version of every slug (active or retired), by title: `id`, `slug`, `title`, `filename`, `version`, `status`, `effective_date`, `valid_until`, `expired` (past `valid_until`: kept, not searched), `uploaded_at`, `chunks` |
 | `POST /admin/documents` (multipart: `file`, `slug?`, `title?`, `effective_date?`, `valid_until?`) | Upload a new document or a new version of a slug (ingestion: parse → chunk → embed → store). PDF/MD/TXT, max `MAX_UPLOAD_MB`. Form fields win over Markdown front matter; with all fields blank the front matter is used, and without it `slug`, `title`, `effective_date` are required. Returns `{outcome: created\|updated\|unchanged, version, chunks, rechecked, document}`; identical content → `unchanged`, nothing re-indexed; a new version flags linked verified answers (`document_updated`). `422` bad file or fields, `503` embeddings unavailable (nothing stored) |
 | `POST /admin/documents/{id}/retire` | Retire an active version: status `retired`, chunks deleted (no longer searched), linked active verified answers flagged `needs_recheck` (`document_retired`). Returns `{rechecked, document}`; `404` unknown, `409` not active. Uploading the slug again starts a new version |
-| `GET /admin/live` | Data sets with source, row count, updated/synced time, stale flag |
-| `POST /admin/live` `{name, title, description, key_field, fields}` | Create data set |
-| `GET /admin/live/{dataset}/rows` | Rows |
-| `PUT /admin/live/{dataset}/rows/{key}` `{values}` | Upsert row (manual mode only; `409` if linked to sheet) |
-| `DELETE /admin/live/{dataset}/rows/{key}` | Delete row (manual mode only) |
-| `GET /admin/live/{dataset}/history` | Change history |
-| `POST /admin/live/{dataset}/import` (CSV) `?dry_run=true` | Validate + preview / apply |
-| `GET /admin/live/{dataset}/export` | CSV |
+| `GET /admin/live` | `{items}` by name: `name`, `title`, `description`, `key_field`, `fields` (`name`, `type`, `required`, `unit`), `source`, `rows`, `updated_at` (last row change), `data_as_of` (or last successful sync), `stale` (older than `LIVE_DATA_STALE_DAYS`), `last_synced_at`, `last_sync_status` |
+| `POST /admin/live` `{name, title, description?, key_field?, fields}` | Create a manual data set → `201` with the data set. Names and field names are lowercase identifiers; field types `text`, `int`, `number`, `money`, `date`. Invalid → `422`; name taken → `409` |
+| `GET /admin/live/{dataset}/rows` | `{dataset, items}`: rows by key with `values`, `updated_at`, `updated_by` |
+| `PUT /admin/live/{dataset}/rows/{key}` `{values}` | Add or replace the row (values as text or numbers, parsed by field type as in `live-data.md` §2; blank optional fields left out) → `{change: added\|changed\|unchanged, row}`. Invalid → `422 {detail, column}`; `409` if linked to a sheet |
+| `DELETE /admin/live/{dataset}/rows/{key}` | Delete the row → `204`; `404` no such row; `409` if linked to a sheet |
+| `GET /admin/live/{dataset}/history?limit=100` | `{items}` newest first: `key`, `old_values` (null = added), `new_values` (null = deleted), `changed_by`, `changed_at` |
+| `POST /admin/live/{dataset}/import?dry_run=true` (multipart `file`, CSV UTF-8) | Validates the whole file (first row = column names: the key field and fields, any order) → `{dry_run, applied, counts: {added, changed, unchanged}, rows: [{line, key, change, values}], problems: [{line, column, message}]}`. Without `dry_run` it applies only when there are no problems (otherwise `422` with the same body, nothing written); rows not in the file are kept. `changed_by = 'csv_import'`. `409` if linked to a sheet |
+| `GET /admin/live/{dataset}/export` | `text/csv` attachment in the columns import expects (an export imports unchanged) |
 | `POST /admin/live/{dataset}/sheet` `{sheet_url, range, column_map}` | Link sheet (runs a test sync first) |
 | `POST /admin/live/{dataset}/sheet/sync` | Sync now |
 | `DELETE /admin/live/{dataset}/sheet` | Unlink (data kept) |

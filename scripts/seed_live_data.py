@@ -12,8 +12,6 @@ the CSV are left alone, so running it again is safe.
 
 import argparse
 import asyncio
-import csv
-import io
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -25,7 +23,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run as a plain script
 
 from app.config import Settings
-from app.livedata.service import RowError, parse_row
+from app.livedata.service import read_csv
 from app.repo.db import create_pool
 from app.repo.live_data import (
     DatasetDef,
@@ -60,22 +58,10 @@ def parse_csv(
     definition: DatasetDef, text: str, filename: str
 ) -> list[tuple[str, dict[str, Scalar]]]:
     """Validated rows of one CSV. Raises ValueError naming the file, line and problem."""
-    rows: list[tuple[str, dict[str, Scalar]]] = []
-    seen: set[str] = set()
-    reader = csv.DictReader(io.StringIO(text))
-    for record in reader:
-        line = f"{filename} line {reader.line_num}"
-        if None in record:
-            raise ValueError(f"{line}: more values than columns")
-        try:
-            key, values = parse_row(definition, record)
-        except RowError as exc:
-            raise ValueError(f"{line}: {exc}") from None
-        if key in seen:
-            raise ValueError(f"{line}: duplicate key {key!r}")
-        seen.add(key)
-        rows.append((key, values))
-    return rows
+    read = read_csv(definition, text)
+    if read.problems:
+        raise ValueError(f"{filename} {read.problems[0]}")
+    return [(row.key, row.values) for row in read.rows]
 
 
 def load_seed(folder: Path) -> list[SeedSet]:

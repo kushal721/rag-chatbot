@@ -51,7 +51,7 @@ Every way rows arrive (seed, admin edit, CSV import, sheet sync) uses the same p
 
 - Table view per data set with add / edit / delete; inline validation by field type
 - "Updated X days ago" per data set; warning after `LIVE_DATA_STALE_DAYS` (14). A manual data set's age counts from its last row change; a sheet-linked one from its last successful sync, even if nothing changed (`is_stale` in `livedata/service.py`)
-- CSV import (validated, preview before apply) and CSV export
+- CSV import (validated, preview before apply) and CSV export: the whole file is checked first and every bad row reported with its line and column; applying writes nothing unless every row is valid. Import adds and updates rows by key and keeps rows that aren't in the file (delete those in the table)
 - Every change writes `live_fact_history` (who, old, new, when)
 
 ## 4. Linked Google Sheet mode
@@ -74,7 +74,7 @@ Every way rows arrive (seed, admin edit, CSV import, sheet sync) uses the same p
 
 When any live value changes (admin edit, CSV import, sheet sync):
 1. Placeholders in verified answers render the new value on the next request — no edit needed.
-2. `question_groups` whose `latest_log_id` used that fact (`question_log.live_facts_used`) → `latest_answer_stale = true` (admin shows a "stale" badge).
+2. `question_groups` whose `latest_log_id` used that fact (`question_log.live_facts_used`) → `latest_answer_stale = true` (admin shows a "stale" badge). Only the fields whose value changed count (`dataset:key:field`; every field of an added or deleted row), and it happens in the same transaction as the row change (`app/repo/live_data.py`), so every write path does it. The next ask of the group clears it.
 3. Eval cases with `live_checks` read the current value at run time, so price changes don't break the evaluation.
 
 ## 6. Placeholders and tools

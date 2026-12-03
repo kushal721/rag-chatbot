@@ -35,6 +35,7 @@ from app.repo.live_data import (
     LiveFact,
     Scalar,
     UnknownDatasetError,
+    changed_fact_ids,
 )
 from app.repo.question_groups import GroupCandidate, LatestAnswer, QuestionGroup, ReviewStatus
 from app.repo.question_log import SHOWN_OUTCOMES, FeedbackTarget, NewLogEntry
@@ -379,10 +380,13 @@ class FakeRetrievalRepo:
 
 
 class FakeLiveDataRepo:
-    """In-memory live data; timestamps come from `clock`."""
+    """In-memory live data; timestamps come from `clock`. FakeRepo links `groups` and `log`
+    so a change marks the groups whose latest answer used it stale."""
 
     def __init__(self, clock: FixedClock | None = None) -> None:
         self.clock = clock or FixedClock()
+        self.groups: FakeQuestionGroupsRepo | None = None
+        self.log: FakeQuestionLogRepo | None = None
         self.datasets: dict[str, LiveDataset] = {}
         self.facts: dict[str, dict[str, LiveFact]] = {}
         self.changes: dict[str, list[HistoryEntry]] = {}
@@ -433,6 +437,9 @@ class FakeLiveDataRepo:
         self._rows(dataset)
         return list(reversed(self.changes[dataset]))[:limit]
 
+    async def count_rows(self) -> dict[str, int]:
+        return {name: len(rows) for name, rows in self.facts.items()}
+
     def _record(
         self,
         dataset: str,
@@ -452,6 +459,13 @@ class FakeLiveDataRepo:
             )
         )
         self.datasets[dataset] = dataclasses.replace(self.datasets[dataset], updated_at=now)
+        changed = set(changed_fact_ids(dataset, key, old, new))
+        if self.groups is None or self.log is None:
+            return
+        for group in list(self.groups.groups.values()):
+            entry = self.log.entries.get(group.latest_log_id or 0)
+            if entry is not None and changed & set(entry.live_facts_used):
+                self.groups.groups[group.id] = dataclasses.replace(group, latest_answer_stale=True)
 
 
 @dataclass
@@ -916,6 +930,8 @@ class FakeRepo(Repos):
         object.__setattr__(self, "retrieval", FakeRetrievalRepo(self.documents))
         if self.question_groups.verified is None:
             self.question_groups.verified = self.verified
+        self.live_data.groups = self.question_groups
+        self.live_data.log = self.question_log
         self.review.groups_repo = self.question_groups
         self.review.log = self.question_log
         self.review.verified = self.verified

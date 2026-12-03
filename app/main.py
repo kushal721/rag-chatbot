@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app import __version__
-from app.api import admin, chat
+from app.api import admin, admin_live, chat
 from app.business import BusinessConfigError, load_business_config
 from app.clock import SystemClock
 from app.config import Settings, get_settings
@@ -99,6 +99,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(chat.router)
     app.include_router(admin.login_router)
     app.include_router(admin.router)
+    app.include_router(admin_live.router)
 
     @app.get("/health")
     async def health() -> HealthResponse:
