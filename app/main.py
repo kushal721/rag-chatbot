@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app import __version__
-from app.api import chat
+from app.api import admin, chat
 from app.business import BusinessConfigError, load_business_config
 from app.clock import SystemClock
 from app.config import Settings, get_settings
@@ -88,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.business = business
     app.state.clock = SystemClock()
     app.state.prompt = load_prompt()  # fail at startup, not on the first question
+    app.state.login_throttle = admin.login_throttle(settings)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
@@ -96,6 +97,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     app.include_router(chat.router)
+    app.include_router(admin.login_router)
+    app.include_router(admin.router)
 
     @app.get("/health")
     async def health() -> HealthResponse:

@@ -45,9 +45,11 @@ Starter questions for the chat UI: the most-asked approved groups first, then `s
 
 ## Admin — `Authorization: Bearer <admin token>`
 
+Every admin route except login answers `401` with `WWW-Authenticate: Bearer` when the token is missing, invalid or expired, and `503` when admin isn't configured. The token is HMAC-signed with `ADMIN_TOKEN_SECRET` (rotate it to sign everyone out). Failed logins are counted per client in memory (one instance; a restart clears them) and logged with the client hash only, never the IP or the password tried.
+
 | Method & path | Purpose |
 |---|---|
-| `POST /admin/login` `{password}` | → `{token}` (signed, `ADMIN_TOKEN_HOURS` validity); `401` wrong password; `429` + `Retry-After` after `ADMIN_LOGIN_MAX_ATTEMPTS` failures in `ADMIN_LOGIN_WINDOW_MINUTES` |
+| `POST /admin/login` `{password}` | → `{token}` (signed, `ADMIN_TOKEN_HOURS` validity); `401` wrong password; `429` + `Retry-After` (seconds) after `ADMIN_LOGIN_MAX_ATTEMPTS` failures in `ADMIN_LOGIN_WINDOW_MINUTES`, even with the right password; `503` when `ADMIN_PASSWORD` / `ADMIN_TOKEN_SECRET` aren't set |
 | `GET /admin/review?list=unanswered\|thumbs_down\|recheck&page=1` | Review queue (unanswered sorted by `ask_count` desc) |
 | `GET /admin/groups/{id}` | Group detail: canonical question, ask count, latest answer + confidence + checks + reason + sources, recent questions in the group |
 | `POST /admin/groups/{id}/approve` `{answer_template?, review_by?}` | Approve draft (or edited text) → verified answer v1 + eval case. Live values in a draft are converted to placeholders automatically; any literal price/fee/date/seat/discount left → `422` (see below) |

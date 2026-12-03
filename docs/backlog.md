@@ -121,7 +121,7 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #21 feat: admin authentication
 `type:feature` `area:admin` `priority:must` · FR-24
-- [ ] Login → signed expiring token; dependency guarding `/admin/*`; login throttle (`ADMIN_LOGIN_MAX_ATTEMPTS` / `ADMIN_LOGIN_WINDOW_MINUTES` → 429); tests
+- [x] Login → signed expiring token; dependency guarding `/admin/*`; login throttle (`ADMIN_LOGIN_MAX_ATTEMPTS` / `ADMIN_LOGIN_WINDOW_MINUTES` → 429); tests
 
 ### #22 feat: review queue and actions
 `type:feature` `area:admin` `priority:must` · FR-10, FR-11
