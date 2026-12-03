@@ -135,7 +135,7 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #24 feat: documents management API
 `type:feature` `area:admin` `priority:must` · FR-13
-- [ ] Upload / new version (multipart), list with chunk counts, retire; triggers ingestion; tests
+- [x] Upload / new version (multipart), list with chunk counts, retire; triggers ingestion; tests
 
 ### #25 feat: live data management API
 `type:feature` `area:livedata` `priority:must` · FR-15, FR-17

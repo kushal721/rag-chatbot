@@ -42,7 +42,12 @@ export async function adminFetch<T>(token: string, path: string, init: RequestIn
   try {
     response = await fetch(`${API_URL}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...init.headers },
+      headers: {
+        // A FormData body (file upload) sets its own multipart Content-Type.
+        ...(init.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+        Authorization: `Bearer ${token}`,
+        ...init.headers,
+      },
     });
   } catch {
     throw new AdminApiError(0, "Can't reach the server. Is the API running?");
@@ -180,4 +185,33 @@ export interface VerifiedDetailOut {
   current: VerifiedOut;
   versions: VerifiedOut[];
   preview: { text: string; unresolved: string[] };
+}
+
+// --- Documents (#24) --------------------------------------------------------------------------
+
+export interface DocumentOut {
+  id: string;
+  slug: string;
+  title: string;
+  filename: string | null;
+  version: number;
+  status: "active" | "superseded" | "retired";
+  effective_date: string;
+  valid_until: string | null;
+  expired: boolean;
+  uploaded_at: string | null;
+  chunks: number;
+}
+
+export interface UploadOut {
+  outcome: "created" | "updated" | "unchanged";
+  version: number;
+  chunks: number;
+  rechecked: number;
+  document: DocumentOut;
+}
+
+export interface RetireDocumentOut {
+  rechecked: number;
+  document: DocumentOut;
 }

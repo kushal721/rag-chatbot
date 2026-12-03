@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
-import type { GroupOut, VerifiedOut } from "./api";
+import type { DocumentOut, GroupOut, VerifiedOut } from "./api";
 import { AdminSessionProvider, tokenExpiry } from "./session";
 import { AdminStoreProvider, EditError, initialState, reduce, reviewList, useAdminStore } from "./store";
 
@@ -64,6 +64,22 @@ class FakeApi {
     },
   ];
 
+  documents: DocumentOut[] = [
+    {
+      id: "dddddddd-0000-4000-8000-000000000001",
+      slug: "permits",
+      title: "Permits and Entry Fees",
+      filename: "permits.md",
+      version: 1,
+      status: "active",
+      effective_date: "2027-01-01",
+      valid_until: null,
+      expired: false,
+      uploaded_at: "2027-01-02T03:00:00Z",
+      chunks: 6,
+    },
+  ];
+
   private chain(id: string): VerifiedOut[] {
     const byId = new Map(this.verified.map((v) => [v.id, v]));
     let first = byId.get(id);
@@ -102,6 +118,22 @@ class FakeApi {
       if (verified[2] === "retire") found.status = "retired";
       if (verified[2] === "rechecked") Object.assign(found, { needs_recheck: false, recheck_reason: null });
       return json(this.detail(found.id));
+    }
+    if (path === "/admin/documents" && method === "GET") return json({ items: this.documents });
+    if (path === "/admin/documents" && method === "POST") {
+      const form = body as FormData;
+      const file = form.get("file") as File;
+      const title = String(form.get("title") ?? file.name);
+      if (!form.get("slug")) return json({ detail: "slug, title and effective_date are required (form fields or Markdown front matter)" }, 422);
+      const document: DocumentOut = { ...this.documents[0]!, id: "dddddddd-0000-4000-8000-000000000002", slug: String(form.get("slug")), title, filename: file.name, chunks: 2 };
+      this.documents.push(document);
+      return json({ outcome: "created", version: 1, chunks: 2, rechecked: 0, document });
+    }
+    const doc = /^\/admin\/documents\/([\w-]+)\/retire$/.exec(path);
+    if (doc) {
+      const found = this.documents.find((d) => d.id === doc[1])!;
+      Object.assign(found, { status: "retired", chunks: 0 });
+      return json({ rechecked: 1, document: found });
     }
     const review = /^\/admin\/review\?list=(\w+)&page=(\d+)$/.exec(path);
     if (review) {
@@ -142,7 +174,9 @@ beforeEach(() => {
       if (path === "/admin/login") return loginResponse();
       if (path.startsWith("/admin/")) {
         expect(new Headers(init?.headers).get("Authorization")).toMatch(/^Bearer /);
-        return api.handle(init?.method ?? "GET", path, init?.body ? JSON.parse(String(init.body)) : null);
+        const body = init?.body instanceof FormData ? init.body : init?.body ? JSON.parse(String(init.body)) : null;
+        if (body instanceof FormData) expect(new Headers(init?.headers).has("Content-Type")).toBe(false);
+        return api.handle(init?.method ?? "GET", path, body);
       }
       return new Response("[]", { status: 200 }); // e.g. /suggestions
     }),
@@ -206,10 +240,12 @@ describe("view-only demo (signed out)", () => {
     expect(within(table).getByText(/review date 2026-11-30 passed/)).toBeInTheDocument();
   });
 
-  it("documents mark the old booking policy as expired", () => {
+  it("documents mark the old booking policy as expired", async () => {
     visit("/admin/documents");
-    const row = screen.getByText("Booking and Cancellation Policy (2025)").closest("tr")!;
+    const row = (await screen.findByText("Booking and Cancellation Policy (2025)")).closest("tr")!;
     expect(row).toHaveTextContent("Expired");
+    expect(within(row).getByRole("button", { name: /Retire/ })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Upload" })).not.toBeInTheDocument();
   });
 });
 
@@ -375,6 +411,35 @@ describe("signed in", () => {
     await user.click(screen.getByRole("button", { name: "Retire" }));
     expect((await screen.findAllByText("Retired", { selector: ".pill" })).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: "Save new version" })).not.toBeInTheDocument();
+  });
+
+  it("documents come from the API: upload a new one, retire one", async () => {
+    const user = userEvent.setup();
+    visit("/admin/documents");
+    await signIn(user);
+    const row = (await screen.findByText("Permits and Entry Fees")).closest("tr")!;
+    expect(row).toHaveTextContent("6");
+    expect(screen.getByRole("columnheader", { name: "Chunks" })).toBeInTheDocument();
+
+    const file = new File(["# Drones\n\nAsk first."], "drones.md", { type: "text/markdown" });
+    await user.upload(screen.getByLabelText("File"), file);
+    await user.click(screen.getByRole("button", { name: "Upload" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("slug, title and effective_date are required");
+
+    await user.type(screen.getByLabelText("Slug"), "drone-policy");
+    await user.type(screen.getByLabelText("Title"), "Drone Policy");
+    await user.click(screen.getByRole("button", { name: "Upload" }));
+    expect(await screen.findByText('Added "Drone Policy" as v1 (2 chunks).')).toBeInTheDocument();
+    expect(await screen.findByText("Drone Policy")).toBeInTheDocument();
+    const sent = api.calls.find((c) => c.method === "POST" && c.path === "/admin/documents" && (c.body as FormData).get("title"));
+    const form = sent!.body as FormData;
+    expect([form.get("slug"), form.get("title"), form.has("effective_date")]).toEqual(["drone-policy", "Drone Policy", false]);
+
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(within(row).getByRole("button", { name: "Retire Permits and Entry Fees" }));
+    expect(await screen.findByText(/Retired "Permits and Entry Fees"\. 1 verified answer now need a re-check\./)).toBeInTheDocument();
+    const retired = (await screen.findAllByText("Permits and Entry Fees"))[0]!.closest("tr")!;
+    expect(await within(retired).findByText("Retired")).toBeInTheDocument();
   });
 
   it("retiring a sample verified answer puts its question back in review", () => {

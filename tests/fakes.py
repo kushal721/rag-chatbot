@@ -18,8 +18,10 @@ from app.embeddings import EmbeddingTask
 from app.llm import LLMError, LLMResponse, Message, Tool
 from app.repo import Repos
 from app.repo.documents import (
+    RECHECK_DOCUMENT_RETIRED,
     RECHECK_DOCUMENT_UPDATED,
     DocumentRecord,
+    DocumentSummary,
     NewChunk,
     NewDocument,
     StoredVersion,
@@ -58,6 +60,7 @@ from app.repo.verified import (
 from app.repo.verified import Status as VerifiedStatus
 
 KATHMANDU = timezone(timedelta(hours=5, minutes=45))
+NOW_UTC = datetime(2027, 1, 9, 4, 15, tzinfo=UTC)  # FixedClock's default, in UTC
 
 
 class FixedClock:
@@ -213,6 +216,7 @@ class FakeDocumentsRepo:
         self.documents: dict[uuid.UUID, DocumentRecord] = {}
         self.chunks: dict[uuid.UUID, list[NewChunk]] = {}
         self.verified_answers: list[FakeVerifiedAnswer] = []
+        self.uploaded_at: dict[uuid.UUID, datetime] = {}
 
     async def get_active(self, slug: str) -> DocumentRecord | None:
         return next(
@@ -241,6 +245,7 @@ class FakeDocumentsRepo:
         for d in older:
             self.chunks.pop(d.id, None)
         self.documents[record.id] = record
+        self.uploaded_at[record.id] = NOW_UTC + timedelta(seconds=len(self.documents))
         self.chunks[record.id] = list(chunks)
         older_ids = {d.id for d in older}
         rechecked = 0
@@ -255,6 +260,33 @@ class FakeDocumentsRepo:
 
     async def count_chunks(self, document_id: uuid.UUID) -> int:
         return len(self.chunks.get(document_id, []))
+
+    async def get(self, document_id: uuid.UUID) -> DocumentRecord | None:
+        return self.documents.get(document_id)
+
+    async def list_documents(self) -> list[DocumentSummary]:
+        newest: dict[str, DocumentRecord] = {}
+        for d in self.documents.values():
+            if d.slug not in newest or d.version > newest[d.slug].version:
+                newest[d.slug] = d
+        return [
+            DocumentSummary(d, self.uploaded_at.get(d.id, NOW_UTC), len(self.chunks.get(d.id, [])))
+            for d in sorted(newest.values(), key=lambda d: (d.title, d.slug))
+        ]
+
+    async def retire(self, document_id: uuid.UUID) -> tuple[DocumentRecord, int] | None:
+        d = self.documents.get(document_id)
+        if d is None or d.status != "active":
+            return None
+        retired = self.documents[document_id] = dataclasses.replace(d, status="retired")
+        self.chunks.pop(document_id, None)
+        flagged = 0
+        for answer in self.verified_answers:
+            if answer.status == "active" and document_id in answer.related_document_ids:
+                answer.needs_recheck = True
+                answer.recheck_reason = RECHECK_DOCUMENT_RETIRED
+                flagged += 1
+        return retired, flagged
 
 
 _STOP_WORDS = frozenset(

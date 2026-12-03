@@ -13,19 +13,22 @@ from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.auth import LoginThrottle, issue_token, password_matches, verify_token
 from app.business import BusinessConfig
 from app.config import Settings
 from app.embeddings import Embedder, EmbeddingError
+from app.ingest.index import IngestError, ingest_document
+from app.ingest.parse import FrontMatter
 from app.pipeline import review
 from app.pipeline.verified import TemplateIssue
 from app.privacy import client_hash
 from app.repo import Repos
+from app.repo.documents import DocumentRecord
 from app.repo.review import AlreadyApprovedError, GroupDetail
 from app.repo.verified import NotActiveError, Revision, VerifiedAnswer
 
@@ -619,3 +622,159 @@ async def verified_rechecked(
     except NotActiveError:
         raise HTTPException(409, NOT_ACTIVE) from None
     return await _verified_detail(answer_id, request, repos)
+
+
+# --- Documents (#24, FR-13) -----------------------------------------------------------------
+
+
+class DocumentOut(BaseModel):
+    id: uuid.UUID
+    slug: str
+    title: str
+    filename: str | None
+    version: int
+    status: str
+    effective_date: date
+    valid_until: date | None
+    expired: bool  # past valid_until: kept, but no longer searched
+    uploaded_at: datetime | None
+    chunks: int
+
+
+class DocumentList(BaseModel):
+    items: builtins.list[DocumentOut]
+
+
+class UploadOut(BaseModel):
+    outcome: str  # created | updated | unchanged
+    version: int
+    chunks: int
+    rechecked: int  # verified answers flagged for re-check
+    document: DocumentOut
+
+
+def _document_out(
+    d: DocumentRecord, today: date, *, uploaded_at: datetime | None, chunks: int
+) -> DocumentOut:
+    return DocumentOut(
+        id=d.id,
+        slug=d.slug,
+        title=d.title,
+        filename=d.filename,
+        version=d.version,
+        status=d.status,
+        effective_date=d.effective_date,
+        valid_until=d.valid_until,
+        expired=d.valid_until is not None and d.valid_until < today,
+        uploaded_at=uploaded_at,
+        chunks=chunks,
+    )
+
+
+async def _summary(repos: Repos, slug: str, today: date) -> DocumentOut:
+    found = next(
+        (s for s in await repos.documents.list_documents() if s.document.slug == slug), None
+    )
+    if found is None:  # pragma: no cover - the document was just stored
+        raise HTTPException(500, "The document was stored but can't be read back.")
+    return _document_out(found.document, today, uploaded_at=found.uploaded_at, chunks=found.chunks)
+
+
+@router.get("/documents")
+async def list_documents(request: Request) -> DocumentList:
+    repos = _repos(request)
+    today = _today(request)
+    return DocumentList(
+        items=[
+            _document_out(s.document, today, uploaded_at=s.uploaded_at, chunks=s.chunks)
+            for s in await repos.documents.list_documents()
+        ]
+    )
+
+
+def _form_meta(
+    slug: str | None, title: str | None, effective_date: str | None, valid_until: str | None
+) -> FrontMatter | None:
+    """The upload form's metadata, or None when all of it is left to Markdown front matter."""
+    given = {
+        "slug": slug,
+        "title": title,
+        "effective_date": effective_date,
+        "valid_until": valid_until,
+    }
+    given = {k: v.strip() for k, v in given.items() if v is not None and v.strip()}
+    if not given:
+        return None
+    try:
+        return FrontMatter.model_validate(given)
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"{'.'.join(str(p) for p in e['loc']) or 'form'}: {e['msg']}" for e in exc.errors()
+        )
+        raise HTTPException(422, f"Check the form: {problems}") from None
+
+
+@router.post("/documents")
+async def upload_document(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    slug: Annotated[str | None, Form()] = None,
+    title: Annotated[str | None, Form()] = None,
+    effective_date: Annotated[str | None, Form()] = None,
+    valid_until: Annotated[str | None, Form()] = None,
+) -> UploadOut:
+    repos = _repos(request)
+    settings: Settings = request.app.state.settings
+    embedder: Embedder | None = request.app.state.embedder
+    if embedder is None:
+        raise HTTPException(503, "Uploading needs embeddings (GEMINI_API_KEY).")
+    meta = _form_meta(slug, title, effective_date, valid_until)
+    max_bytes = settings.max_upload_mb * 1_048_576
+    data = await file.read(max_bytes + 1)  # one byte over is enough to refuse it
+    filename = (file.filename or "upload").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    try:
+        result = await ingest_document(
+            filename,
+            data,
+            documents=repos.documents,
+            embedder=embedder,
+            max_bytes=max_bytes,
+            meta=meta,
+        )
+    except IngestError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except EmbeddingError:
+        logger.exception("embedding an uploaded document failed", extra={"file": filename})
+        raise HTTPException(503, "Embedding the document failed; nothing was stored.") from None
+    return UploadOut(
+        outcome=result.outcome,
+        version=result.version,
+        chunks=result.chunks,
+        rechecked=result.rechecked,
+        document=await _summary(repos, result.slug, _today(request)),
+    )
+
+
+class RetireOut(BaseModel):
+    rechecked: int
+    document: DocumentOut
+
+
+@router.post("/documents/{document_id}/retire")
+async def retire_document(document_id: uuid.UUID, request: Request) -> RetireOut:
+    repos = _repos(request)
+    existing = await repos.documents.get(document_id)
+    if existing is None:
+        raise HTTPException(404, "No such document.")
+    retired = await repos.documents.retire(document_id)
+    if retired is None:
+        raise HTTPException(409, "Only the active version of a document can be retired.")
+    record, flagged = retired
+    logger.info(
+        "document retired",
+        extra={"slug": record.slug, "version": record.version, "rechecked": flagged},
+    )
+    return RetireOut(
+        rechecked=flagged,
+        document=_document_out(record, _today(request), uploaded_at=None, chunks=0),
+    )
