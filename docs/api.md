@@ -8,7 +8,7 @@ Base URL: `https://<service>.onrender.com`. JSON unless noted. Public endpoints 
 `200 {"status":"ok","version":"0.2.0"}`
 
 ### `GET /suggestions`
-Starter questions for the chat UI (top approved groups / configured list).
+Starter questions for the chat UI: the most-asked approved groups first, then `starter_questions` from `business.json`, without duplicates, at most 4. If the database is unavailable, only the configured list is returned.
 `200 {"questions": ["How long is the Annapurna Base Camp trek?", "What permits do I need?", "What's your refund policy?"]}`
 
 ### `POST /chat`
@@ -33,6 +33,8 @@ Starter questions for the chat UI (top approved groups / configured list).
 - `type = fallback` → `message` is the fallback text, `related_questions` up to 3, `sources` empty
 - Validation: `session_id` UUID, `message` 1–500 chars → else `422`
 - Rate limit (per session or per client, `answer-pipeline.md` §10) → `200` with `type = "limit"` (so the UI can show it nicely)
+- `type = error` → a provider or database error during the answer; `message` is the error text from `business.json`
+- `503` when the server has no database, embedding key or LLM key configured (development only; production refuses to start without them)
 - CORS: `ALLOWED_ORIGINS` only
 
 ### `POST /feedback`

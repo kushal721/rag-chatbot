@@ -146,6 +146,18 @@ Clarifying questions are checked by SC-2 too (they must not introduce facts). A 
 
 The public response **never** contains confidence, checks, drafts or reasons.
 
+`question_log.fallback_reason` says why the user didn't get an answer:
+
+| Value | When |
+|---|---|
+| `no_relevant_context` | Step 3: nothing relevant, LLM skipped |
+| `invalid_llm_output` | Step 4: invalid JSON after the retry |
+| `low_confidence` | Final confidence below 100 |
+| `clarification_not_grounded` | The clarifying question failed SC-2 |
+| `empty_answer` | Confidence 100 but the answer text is empty |
+| `session_limit` / `client_limit` | Outcome `rate_limited` (§10) |
+| `error:<step>` | Outcome `error`; the step that failed (`limits`, `embed`, `verified`, `retrieve`, `generate`, `checks`, `respond`) |
+
 ### Step 7 — Log (background task, `pipeline/logging.py`)
 1. Insert into `question_log`: masked question, embedding ref, `client_hash` (§10), outcome, `llm_confidence`, `final_confidence`, `checks` (JSON of each result), `answer_shown` (or null), `draft_answer` (always the LLM answer, even when not shown), sources, live facts used, `fallback_reason`, model, latency ms, session id, timestamps.
 2. **Group upsert:** find the 5 nearest `question_groups` rows by canonical-question embedding and check them in similarity order.
