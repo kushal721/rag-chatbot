@@ -28,6 +28,7 @@ from app.repo.documents import (
     NewDocument,
     StoredVersion,
 )
+from app.repo.eval_cases import EvalCaseDef, SeedCounts
 from app.repo.live_data import (
     DatasetDef,
     DatasetExistsError,
@@ -1017,3 +1018,30 @@ class FakeSheets:
         if isinstance(found, Exception):
             raise found
         return copy.deepcopy(found)
+
+
+class FakeEvalCasesRepo:
+    """Manual evaluation cases by slug, with their `active` flag."""
+
+    def __init__(self) -> None:
+        self.cases: dict[str, tuple[EvalCaseDef, bool]] = {}
+
+    async def seed_manual(self, cases: Sequence[EvalCaseDef]) -> SeedCounts:
+        added = changed = unchanged = 0
+        for case in cases:
+            current = self.cases.get(case.slug)
+            if current is None:
+                added += 1
+            elif current == (case, True):
+                unchanged += 1
+            else:
+                changed += 1
+            self.cases[case.slug] = (case, True)
+        wanted = {c.slug for c in cases}
+        gone = [s for s, (c, active) in self.cases.items() if active and s not in wanted]
+        for slug in gone:
+            self.cases[slug] = (self.cases[slug][0], False)
+        return SeedCounts(added, changed, unchanged, len(gone))
+
+    async def manual_cases(self) -> list[tuple[EvalCaseDef, bool]]:
+        return [self.cases[s] for s in sorted(self.cases)]

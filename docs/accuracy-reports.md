@@ -51,6 +51,13 @@ Example (YAML seed in `data/seed/eval_cases.yaml`):
 
 Every approved verified answer adds a `verified` case automatically (FR-19).
 
+`scripts/seed_eval.py data/seed` checks the seed before writing anything: each file's format, the category minimums, that every `live_checks` entry points at a value in the seed live data (`data/seed/*.csv`), and that every template in `data/seed/verified_answers.yaml` would pass approval (`validate_template`, answer-pipeline.md §6). CI runs the same checks (`tests/unit/test_eval_seed.py`). Cases are upserted by `id` (`eval_cases.slug`, origin `manual`); a case removed from the file is made inactive, keeping its results, and a renamed `id` counts as a new case. Cases created by approving a verified answer have no slug and are never changed by seeding. `--check` validates without a database.
+
+Writing cases:
+
+- Put prices, fees, discounts, dates and seat counts in `live_checks`, never in `must_include`: they change, and the runner reads them at run time.
+- Don't expect a percentage from a document (the 20 % deposit): SC-3 treats every percentage as a live value, so the bot can't show it at confidence 100 and the case could never be `correct`.
+
 ### Grading (`reports/eval_runner.py`)
 
 #### Test database

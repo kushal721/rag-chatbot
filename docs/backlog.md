@@ -158,9 +158,9 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #28 feat: evaluation cases
 `type:feature` `area:reports` `priority:must` · FR-19
-- [ ] `data/seed/eval_cases.yaml` with ≥ 60 cases across the categories in `accuracy-reports.md`
-- [ ] `scripts/seed_eval.py`; approved verified answers auto-create cases (from #22)
-- [ ] `data/seed/verified_answers.yaml` (placeholders, no literal live values) for the `verified` category
+- [x] `data/seed/eval_cases.yaml` with ≥ 60 cases across the categories in `accuracy-reports.md`
+- [x] `scripts/seed_eval.py`; approved verified answers auto-create cases (from #22)
+- [x] `data/seed/verified_answers.yaml` (placeholders, no literal live values) for the `verified` category
 
 ### #29 feat: evaluation runner and report
 `type:feature` `area:reports` `priority:must` · FR-18
