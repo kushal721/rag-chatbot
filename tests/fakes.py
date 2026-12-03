@@ -13,8 +13,10 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
+from typing import Any
 
 from app.embeddings import EmbeddingTask
+from app.livedata.sheets import Cell, SheetReadError
 from app.llm import LLMError, LLMResponse, Message, Tool
 from app.repo import Repos
 from app.repo.documents import (
@@ -34,6 +36,8 @@ from app.repo.live_data import (
     LiveDataset,
     LiveFact,
     Scalar,
+    SheetLink,
+    SyncRun,
     UnknownDatasetError,
     changed_fact_ids,
 )
@@ -390,6 +394,7 @@ class FakeLiveDataRepo:
         self.datasets: dict[str, LiveDataset] = {}
         self.facts: dict[str, dict[str, LiveFact]] = {}
         self.changes: dict[str, list[HistoryEntry]] = {}
+        self.runs: dict[str, list[SyncRun]] = {}
 
     async def list_datasets(self) -> list[LiveDataset]:
         return [self.datasets[n] for n in sorted(self.datasets)]
@@ -439,6 +444,58 @@ class FakeLiveDataRepo:
 
     async def count_rows(self) -> dict[str, int]:
         return {name: len(rows) for name, rows in self.facts.items()}
+
+    async def link_sheet(self, dataset: str, link: SheetLink) -> LiveDataset:
+        self._rows(dataset)
+        linked = dataclasses.replace(self.datasets[dataset], source="sheet", sheet=link)
+        self.datasets[dataset] = linked
+        return linked
+
+    async def unlink_sheet(self, dataset: str) -> LiveDataset:
+        self._rows(dataset)
+        unlinked = dataclasses.replace(self.datasets[dataset], source="manual", sheet=None)
+        self.datasets[dataset] = unlinked
+        return unlinked
+
+    async def start_sync(self, dataset: str) -> int:
+        self._rows(dataset)
+        run_id = sum(len(r) for r in self.runs.values()) + 1
+        run = SyncRun(run_id, self.clock.now(), None, None, None, None, None, [])
+        self.runs.setdefault(dataset, []).append(run)
+        return run_id
+
+    async def finish_sync(
+        self,
+        run_id: int,
+        status: str,
+        added: int,
+        changed: int,
+        removed: int,
+        errors: list[dict[str, Any]],
+    ) -> None:
+        for name, runs in self.runs.items():
+            for i, run in enumerate(runs):
+                if run.id != run_id:
+                    continue
+                now = self.clock.now()
+                runs[i] = dataclasses.replace(
+                    run,
+                    finished_at=now,
+                    status=status,
+                    added=added,
+                    changed=changed,
+                    removed=removed,
+                    errors=copy.deepcopy(errors),
+                )
+                data = self.datasets[name]
+                synced = data.last_synced_at if status == "failed" else now
+                self.datasets[name] = dataclasses.replace(
+                    data, last_sync_status=status, last_synced_at=synced
+                )
+
+    async def sync_runs(self, dataset: str, *, limit: int = 20) -> list[SyncRun]:
+        self._rows(dataset)
+        return list(reversed(self.runs.get(dataset, [])))[:limit]
 
     def _record(
         self,
@@ -937,3 +994,26 @@ class FakeRepo(Repos):
         self.review.verified = self.verified
         self.verified.groups = self.question_groups.groups
         self.verified.eval_cases = self.review.eval_cases
+
+
+class FakeSheets:
+    """Scripted sheets for the sync: `sheets[sheet_id]` is the rows of every range, or an
+    exception to raise. Records each read."""
+
+    def __init__(self, email: str | None = "sync@demo-project.iam.gserviceaccount.com") -> None:
+        self.sheets: dict[str, list[list[Cell]] | Exception] = {}
+        self.reads: list[tuple[str, str]] = []
+        self.email = email
+
+    @property
+    def service_account_email(self) -> str | None:
+        return self.email
+
+    async def read(self, sheet_id: str, sheet_range: str) -> list[list[Cell]]:
+        self.reads.append((sheet_id, sheet_range))
+        found = self.sheets.get(sheet_id)
+        if found is None:
+            raise SheetReadError("No sheet with that link.")
+        if isinstance(found, Exception):
+            raise found
+        return copy.deepcopy(found)

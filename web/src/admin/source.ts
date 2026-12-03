@@ -13,6 +13,9 @@ import {
   type LiveDatasetOut,
   type LiveHistoryOut,
   type LiveRowOut,
+  type SheetPreviewOut,
+  type SyncOut,
+  type SyncRunOut,
   groupFromApi,
   type ApproveOut,
   type DocumentOut,
@@ -458,10 +461,23 @@ export interface DatasetSummary {
   stale: boolean;
 }
 
+export interface SheetInfo {
+  sheet_url: string;
+  sheet_range: string;
+  column_map: Record<string, string>; // sheet column -> data set column
+}
+
 export interface DatasetView {
   dataset: LiveDataset; // rows and history as text, like the admin table
   stale: boolean;
+  sheet: SheetInfo | null;
+  lastSync: { at: string | null; status: string | null };
+  serviceAccount: string | null; // share sheets with this address to link them
 }
+
+export type SheetPreview = SheetPreviewOut;
+export type SyncResult = SyncOut;
+export type SyncRun = SyncRunOut;
 
 export interface ImportResult {
   applied: boolean;
@@ -479,6 +495,12 @@ export interface LiveSource {
   deleteRow: (name: string, key: string) => Promise<void>;
   importCsv: (name: string, file: File, dryRun: boolean) => Promise<ImportResult>;
   exportCsv: (name: string) => Promise<string>;
+  /** Read and validate the sheet without writing; `columnMap` null = match column names. */
+  testSheet: (name: string, url: string, range: string, columnMap: Record<string, string> | null) => Promise<SheetPreview>;
+  linkSheet: (name: string, url: string, range: string, columnMap: Record<string, string>) => Promise<SyncResult>;
+  syncNow: (name: string) => Promise<SyncResult>;
+  unlinkSheet: (name: string) => Promise<void>;
+  syncLog: (name: string) => Promise<SyncRun[]>;
 }
 
 /** An error about one field of a row (the API's 422 `column`). */
@@ -535,9 +557,10 @@ export function useLiveSource(): LiveSource {
         list: async () => (await call<{ items: LiveDatasetOut[] }>("/admin/live")).items.map(summary),
         dataset: async (name) => {
           try {
-            const [rows, history] = await Promise.all([
+            const [rows, history, sets] = await Promise.all([
               call<{ dataset: LiveDatasetOut; items: LiveRowOut[] }>(`/admin/live/${name}/rows`),
               call<{ items: LiveHistoryOut[] }>(`/admin/live/${name}/history`),
+              call<{ service_account_email: string | null }>("/admin/live"),
             ]);
             const d = rows.dataset;
             const changes: LiveChange[] = history.items.map((h) => ({
@@ -549,6 +572,9 @@ export function useLiveSource(): LiveSource {
             }));
             return {
               stale: d.stale,
+              sheet: d.sheet,
+              lastSync: { at: d.last_synced_at, status: d.last_sync_status },
+              serviceAccount: sets.service_account_email,
               dataset: {
                 name: d.name,
                 title: d.title,
@@ -609,6 +635,23 @@ export function useLiveSource(): LiveSource {
             throw e;
           }
         },
+        testSheet: (name, url, range, columnMap) =>
+          call<SheetPreviewOut>(`/admin/live/${name}/sheet?dry_run=true`, {
+            method: "POST",
+            body: JSON.stringify({ sheet_url: url, sheet_range: range, column_map: columnMap }),
+          }),
+        linkSheet: async (name, url, range, columnMap) =>
+          (
+            await call<{ sync: SyncOut }>(`/admin/live/${name}/sheet`, {
+              method: "POST",
+              body: JSON.stringify({ sheet_url: url, sheet_range: range, column_map: columnMap }),
+            })
+          ).sync,
+        syncNow: (name) => call<SyncOut>(`/admin/live/${name}/sheet/sync`, { method: "POST" }),
+        unlinkSheet: async (name) => {
+          await call(`/admin/live/${name}/sheet`, { method: "DELETE" });
+        },
+        syncLog: async (name) => (await call<{ items: SyncRunOut[] }>(`/admin/live/${name}/sync-log`)).items,
       };
     }
 
@@ -628,11 +671,37 @@ export function useLiveSource(): LiveSource {
         })),
       dataset: async (name) => {
         const d = find(name);
-        return d && { dataset: d, stale: isStale(d, state.now) };
+        if (!d) return null;
+        const linked = d.source === "sheet";
+        return {
+          dataset: d,
+          stale: isStale(d, state.now),
+          // The demo's sheet-linked data set comes from the seed files; the link is illustrative.
+          sheet: linked
+            ? {
+                sheet_url: "https://docs.google.com/spreadsheets/",
+                sheet_range: `${d.title}!A1:F100`,
+                column_map: Object.fromEntries([d.key_field, ...d.fields.map((f) => f.name)].map((c) => [c, c])),
+              }
+            : null,
+          lastSync: { at: linked ? d.updated_at : null, status: linked ? "ok" : null },
+          serviceAccount: null,
+        };
       },
       putRow: async (dataset, row, originalKey) => edits.upsertRow(dataset.name, row, originalKey),
       deleteRow: async (name, key) => edits.deleteRow(name, key),
       importCsv: viewOnly,
+      testSheet: viewOnly,
+      linkSheet: viewOnly,
+      syncNow: viewOnly,
+      unlinkSheet: viewOnly,
+      syncLog: async (name) => {
+        const d = find(name);
+        if (!d || d.source !== "sheet") return [];
+        return [
+          { id: 1, started_at: d.updated_at, finished_at: d.updated_at, status: "ok", added: 0, changed: 0, removed: 0, errors: [] },
+        ];
+      },
       exportCsv: async (name) => {
         const d = find(name);
         if (!d) throw new EditError(`Unknown data set ${name}.`);

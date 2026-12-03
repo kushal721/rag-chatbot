@@ -74,10 +74,11 @@ Every admin route except login answers `401` with `WWW-Authenticate: Bearer` whe
 | `GET /admin/live/{dataset}/history?limit=100` | `{items}` newest first: `key`, `old_values` (null = added), `new_values` (null = deleted), `changed_by`, `changed_at` |
 | `POST /admin/live/{dataset}/import?dry_run=true` (multipart `file`, CSV UTF-8) | Validates the whole file (first row = column names: the key field and fields, any order) → `{dry_run, applied, counts: {added, changed, unchanged}, rows: [{line, key, change, values}], problems: [{line, column, message}]}`. Without `dry_run` it applies only when there are no problems (otherwise `422` with the same body, nothing written); rows not in the file are kept. `changed_by = 'csv_import'`. `409` if linked to a sheet |
 | `GET /admin/live/{dataset}/export` | `text/csv` attachment in the columns import expects (an export imports unchanged) |
-| `POST /admin/live/{dataset}/sheet` `{sheet_url, range, column_map}` | Link sheet (runs a test sync first) |
-| `POST /admin/live/{dataset}/sheet/sync` | Sync now |
-| `DELETE /admin/live/{dataset}/sheet` | Unlink (data kept) |
-| `GET /admin/live/{dataset}/sync-log` | Sync runs |
+| `POST /admin/live/{dataset}/sheet?dry_run=true` `{sheet_url, sheet_range, column_map?}` | Test sync, nothing written → `{header, column_map, counts: {added, changed, unchanged, removed}, problems: [{row, column, message}], error}`. `column_map` is sheet column → data set column; omitted, sheet columns named like the data set's are used. `error` (with zero counts) when the sheet was read but the map doesn't cover the key and required fields or names a missing column. Bad link or range, or a sheet that can't be read → `422` |
+| `POST /admin/live/{dataset}/sheet` (same body) | Link and run the first sync → `{dataset, sync}`; refused with `422` for anything the test sync would refuse or flag in `error`. `GET /admin/live` lists `service_account_email`, the address to share sheets with |
+| `POST /admin/live/{dataset}/sheet/sync` | Sync now → `{status: ok\|partial\|failed, added, changed, unchanged, removed, problems}`; `409` if not linked |
+| `DELETE /admin/live/{dataset}/sheet` | Unlink → the data set, `source = manual`, rows kept and editable; `409` if not linked |
+| `GET /admin/live/{dataset}/sync-log?limit=20` | `{items}` newest first: `id`, `started_at`, `finished_at`, `status` (null while running), `added`, `changed`, `removed`, `errors` (`{row, column, message}`; `row` null for a failed read) |
 | `GET /admin/reports/live?from=2027-01-01&to=2027-01-31` or `?last_n=500` | Live report JSON (`&format=md\|csv` to export) |
 | `GET /admin/reports/eval` · `GET /admin/reports/eval/{run_id}` | Evaluation runs |
 | `GET /admin/insights?days=30` | Top questions, unmet demand, topics, trends, busiest hours |
@@ -97,7 +98,7 @@ Template validation error (`answer-pipeline.md` §6):
 
 | Path | Called by | Does |
 |---|---|---|
-| `POST /internal/sync-sheets` | `scheduled.yml` every 15 min | Sync all sheet-linked data sets → `{datasets, ok, partial, failed}` |
+| `POST /internal/sync-sheets` | `scheduled.yml` every 15 min | Sync all sheet-linked data sets → `{datasets: [{name, status, added, changed, removed, skipped}], ok, partial, failed}`; one data set failing doesn't stop the others. `Authorization: Bearer CRON_SECRET` (`401` otherwise; `503` when CRON_SECRET isn't set) |
 | `POST /internal/cleanup` | `scheduled.yml` daily | Delete `question_log` rows older than `LOG_RETENTION_DAYS` (groups keep counts and canonical text); flag verified answers past `review_by` |
 
 The evaluation runs as a script (`python -m app.reports.eval_runner`) in GitHub Actions or locally, not via HTTP (it takes minutes).

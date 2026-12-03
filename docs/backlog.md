@@ -144,13 +144,14 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #26 feat: Google Sheet link and sync
 `type:feature` `area:livedata` `priority:should` · FR-16, ADR-0006
-- [ ] Link (test sync first), column map, one-way sync with validation + diff + history, sync log, unlink
-- [ ] `POST /internal/sync-sheets` (CRON_SECRET); `scheduled.yml` every 15 min; tests with `FakeSheets`
+- [x] Link (test sync first), column map, one-way sync with validation + diff + history, sync log, unlink
+- [x] `POST /internal/sync-sheets` (CRON_SECRET); `scheduled.yml` every 15 min; tests with `FakeSheets`
 
 ### #27 feat: admin UI
 `type:feature` `area:web` `priority:must` · FR-23
 - [x] `/admin` shell, login, view-only demo with sample data (ADR-0010); review queue (3 tabs), group detail + actions, verified answers (history), documents, live data table + history
-- [ ] Connect each page to its API as #22–#26 land; CSV import/export, sheet link + sync log, document upload, settings
+- [x] Connect each page to its API as #22–#26 land; CSV import/export, sheet link + sync log, document upload
+- [ ] Settings page
 - [ ] Release v0.4.0
 
 ## v0.5 Reports

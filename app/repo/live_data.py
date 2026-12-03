@@ -84,13 +84,21 @@ class DatasetDef:
 
 
 @dataclass(frozen=True)
+class SheetLink:
+    sheet_id: str  # spreadsheet ID, or a "Publish to web" CSV link
+    sheet_range: str  # e.g. "Prices!A1:E50"; the first row holds the column names
+    column_map: Mapping[str, str]  # sheet column name -> data set column
+
+
+@dataclass(frozen=True)
 class LiveDataset:
     id: uuid.UUID
     definition: DatasetDef
     source: Source
     updated_at: datetime  # last row change (or creation)
-    last_synced_at: datetime | None = None
+    last_synced_at: datetime | None = None  # last sync that read the sheet (ok or partial)
     last_sync_status: str | None = None
+    sheet: SheetLink | None = None  # set while source = 'sheet'
 
     @property
     def name(self) -> str:
@@ -125,6 +133,18 @@ def changed_fact_ids(
     before, after = old or {}, new or {}
     fields = sorted(f for f in {*before, *after} if before.get(f) != after.get(f))
     return [f"{dataset}:{key}:{f}" for f in fields]
+
+
+@dataclass(frozen=True)
+class SyncRun:
+    id: int
+    started_at: datetime
+    finished_at: datetime | None
+    status: str | None  # ok | partial | failed; None while running
+    added: int | None
+    changed: int | None
+    removed: int | None
+    errors: list[dict[str, Any]]  # {row, column, message}
 
 
 class DatasetExistsError(Exception):
@@ -168,6 +188,35 @@ class LiveDataRepo(Protocol):
         """Rows per data set name (every data set, 0 when empty)."""
         ...
 
+    async def link_sheet(self, dataset: str, link: SheetLink) -> LiveDataset:
+        """Source becomes `sheet` (rows read-only in admin). Raises UnknownDatasetError."""
+        ...
+
+    async def unlink_sheet(self, dataset: str) -> LiveDataset:
+        """Source back to `manual`; rows stay and become editable. Raises UnknownDatasetError."""
+        ...
+
+    async def start_sync(self, dataset: str) -> int:
+        """A `sheet_sync_log` row for a run that is starting; its id."""
+        ...
+
+    async def finish_sync(
+        self,
+        run_id: int,
+        status: str,
+        added: int,
+        changed: int,
+        removed: int,
+        errors: list[dict[str, Any]],
+    ) -> None:
+        """Close the run and set the data set's `last_sync_status`; `last_synced_at` moves only
+        when the sheet was read (`ok`, `partial`), so a failure doesn't hide stale data."""
+        ...
+
+    async def sync_runs(self, dataset: str, *, limit: int = 20) -> list[SyncRun]:
+        """Sync runs, newest first. Raises UnknownDatasetError."""
+        ...
+
 
 def _dataset(row: Mapping[str, Any]) -> LiveDataset:
     return LiveDataset(
@@ -183,6 +232,11 @@ def _dataset(row: Mapping[str, Any]) -> LiveDataset:
         updated_at=row["updated_at"],
         last_synced_at=row["last_synced_at"],
         last_sync_status=row["last_sync_status"],
+        sheet=(
+            SheetLink(row["sheet_id"], row["sheet_range"], dict(row["column_map"] or {}))
+            if row["source"] == "sheet" and row["sheet_id"]
+            else None
+        ),
     )
 
 
@@ -204,7 +258,7 @@ class PgLiveDataRepo:
             cur = await conn.execute(
                 """
                 select id, name, title, description, key_field, fields, source, updated_at,
-                  last_synced_at, last_sync_status
+                  last_synced_at, last_sync_status, sheet_id, sheet_range, column_map
                 from live_datasets order by name
                 """
             )
@@ -216,7 +270,7 @@ class PgLiveDataRepo:
             cur = await conn.execute(
                 """
                 select id, name, title, description, key_field, fields, source, updated_at,
-                  last_synced_at, last_sync_status
+                  last_synced_at, last_sync_status, sheet_id, sheet_range, column_map
                 from live_datasets where name = %s
                 """,
                 (name,),
@@ -232,7 +286,7 @@ class PgLiveDataRepo:
                 values (%s, %s, %s, %s, %s)
                 on conflict (name) do nothing
                 returning id, name, title, description, key_field, fields, source, updated_at,
-                  last_synced_at, last_sync_status
+                  last_synced_at, last_sync_status, sheet_id, sheet_range, column_map
                 """,
                 (
                     definition.name,
@@ -331,6 +385,100 @@ class PgLiveDataRepo:
             )
             rows = await cur.fetchall()
         return {r["name"]: int(r["n"]) for r in rows}
+
+    async def link_sheet(self, dataset: str, link: SheetLink) -> LiveDataset:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                update live_datasets
+                set source = 'sheet', sheet_id = %s, sheet_range = %s, column_map = %s
+                where name = %s
+                returning id, name, title, description, key_field, fields, source, updated_at,
+                  last_synced_at, last_sync_status, sheet_id, sheet_range, column_map
+                """,
+                (link.sheet_id, link.sheet_range, Jsonb(dict(link.column_map)), dataset),
+            )
+            row = await cur.fetchone()
+        if row is None:
+            raise UnknownDatasetError(dataset)
+        return _dataset(row)
+
+    async def unlink_sheet(self, dataset: str) -> LiveDataset:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                update live_datasets
+                set source = 'manual', sheet_id = null, sheet_range = null, column_map = null
+                where name = %s
+                returning id, name, title, description, key_field, fields, source, updated_at,
+                  last_synced_at, last_sync_status, sheet_id, sheet_range, column_map
+                """,
+                (dataset,),
+            )
+            row = await cur.fetchone()
+        if row is None:
+            raise UnknownDatasetError(dataset)
+        return _dataset(row)
+
+    async def start_sync(self, dataset: str) -> int:
+        async with self._pool.connection() as conn:
+            dataset_id = await self._dataset_id(conn, dataset)
+            cur = await conn.execute(
+                "insert into sheet_sync_log (dataset_id) values (%s) returning id", (dataset_id,)
+            )
+            row = await cur.fetchone()
+        if row is None:  # pragma: no cover - insert ... returning always returns a row
+            raise RuntimeError("sheet_sync_log insert returned no row")
+        run_id: int = row["id"]
+        return run_id
+
+    async def finish_sync(
+        self,
+        run_id: int,
+        status: str,
+        added: int,
+        changed: int,
+        removed: int,
+        errors: list[dict[str, Any]],
+    ) -> None:
+        async with self._pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                """
+                update sheet_sync_log
+                set finished_at = now(), status = %s, added = %s, changed = %s, removed = %s,
+                  errors = %s
+                where id = %s
+                returning dataset_id
+                """,
+                (status, added, changed, removed, Jsonb(errors), run_id),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                return
+            await conn.execute(
+                """
+                update live_datasets
+                set last_sync_status = %s,
+                  last_synced_at = case when %s = 'failed' then last_synced_at else now() end
+                where id = %s
+                """,
+                (status, status, row["dataset_id"]),
+            )
+
+    async def sync_runs(self, dataset: str, *, limit: int = 20) -> list[SyncRun]:
+        async with self._pool.connection() as conn:
+            dataset_id = await self._dataset_id(conn, dataset)
+            cur = await conn.execute(
+                """
+                select id, started_at, finished_at, status, added, changed, removed,
+                  coalesce(errors, '[]'::jsonb) as errors
+                from sheet_sync_log where dataset_id = %s
+                order by started_at desc, id desc limit %s
+                """,
+                (dataset_id, limit),
+            )
+            rows = await cur.fetchall()
+        return [SyncRun(**r) for r in rows]
 
     @staticmethod
     async def _dataset_id(

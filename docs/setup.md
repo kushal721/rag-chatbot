@@ -40,7 +40,8 @@ python scripts/seed_eval.py data/seed/eval_cases.yaml
 1. console.cloud.google.com → new project → *APIs & Services → Enable* **Google Sheets API**.
 2. *Credentials → Create credentials → Service account* → *Keys → Add key → JSON*.
 3. Put the JSON on one line in `GOOGLE_SERVICE_ACCOUNT_JSON` (or base64 in `_B64`).
-4. To link a sheet: share it with the service account's email (**Viewer**), then link it from Admin → Live data.
+4. To link a sheet: share it with the service account's email (**Viewer**; Admin → Live data → a data set shows the address), then link it there: paste the link and range, run the test sync, map columns if needed, and confirm.
+5. Without a service account only "Publish to web" CSV links work; anyone with such a link can read the sheet, so prefer the service account.
 
 ## 6. Security settings
 

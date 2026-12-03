@@ -3,7 +3,15 @@ import { usePageTitle } from "../../pages/usePageTitle";
 import { Link } from "../../router";
 import { AdminApiError } from "../api";
 import { rowProblems, STALE_DAYS } from "../liveData";
-import { RowFieldError, useLiveSource, useLoad, type ImportResult } from "../source";
+import {
+  RowFieldError,
+  useLiveSource,
+  useLoad,
+  type DatasetView,
+  type ImportResult,
+  type SheetPreview,
+  type SyncResult,
+} from "../source";
 import { EditError, useAdminStore } from "../store";
 import type { LiveDataset, LiveRow } from "../types";
 import { daysAgo, EditButton, Panel, Time } from "../ui";
@@ -239,6 +247,7 @@ export function LiveDatasetPage({ name }: { name: string }) {
       </Panel>
 
       {!linked && <ImportPanel dataset={dataset} onApplied={loaded.reload} />}
+      <SheetPanel view={loaded.data!} onChange={loaded.reload} />
 
       <Panel title="Change history">
         {dataset.history.length === 0 ? (
@@ -445,5 +454,271 @@ function ImportPanel({ dataset, onApplied }: { dataset: LiveDataset; onApplied: 
         </p>
       )}
     </Panel>
+  );
+}
+
+function syncSummary(r: SyncResult): string {
+  if (r.status === "failed") return `Sync failed: ${r.problems[0]?.message ?? "unknown error"} Nothing was changed.`;
+  const skipped = r.problems.length ? `, ${r.problems.length} row${r.problems.length === 1 ? "" : "s"} skipped` : "";
+  return `Synced: ${r.added} added, ${r.changed} changed, ${r.removed} removed${skipped}.`;
+}
+
+function Problems({ items }: { items: { row: number | null; column: string | null; message: string }[] }) {
+  if (items.length === 0) return null;
+  return (
+    <ul className="plain-list small">
+      {items.map((p, i) => (
+        <li key={i}>
+          {p.row !== null && `Row ${p.row}`}
+          {p.column && `, ${p.column}`}
+          {p.row !== null && ": "}
+          {p.message}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SheetPanel({ view, onChange }: { view: DatasetView; onChange: () => void }) {
+  const { canEdit } = useAdminStore();
+  const source = useLiveSource();
+  const { dataset, sheet } = view;
+  const log = useLoad(() => source.syncLog(dataset.name), [source, dataset.name, view]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  const act = async (f: () => Promise<string>) => {
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    try {
+      setDone(await f());
+      onChange();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const feedback = (
+    <>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      {done && (
+        <p className="form-done" role="status">
+          {done}
+        </p>
+      )}
+    </>
+  );
+
+  if (!sheet) {
+    return (
+      <Panel title="Google Sheet">
+        <p className="muted small">
+          Keep this data in a Google Sheet instead: it syncs one way into the bot every 15 minutes,
+          and the rows become read-only here.
+        </p>
+        {canEdit && source.live ? (
+          <LinkForm view={view} onLinked={(m) => void act(async () => m)} />
+        ) : (
+          <p className="muted small">Signed in, admins link a sheet after a test sync.</p>
+        )}
+        {feedback}
+      </Panel>
+    );
+  }
+
+  const statusPill = view.lastSync.status && (
+    <span className={`pill ${view.lastSync.status === "ok" ? "pill--ok" : "pill--warn"}`}>{view.lastSync.status}</span>
+  );
+  return (
+    <Panel
+      title="Google Sheet"
+      actions={
+        <div className="actions">
+          <EditButton
+            className="button button--ghost"
+            disabled={busy}
+            onClick={() => void act(async () => syncSummary(await source.syncNow(dataset.name)))}
+          >
+            Sync now
+          </EditButton>
+          <EditButton
+            className="button button--ghost"
+            disabled={busy}
+            onClick={() => {
+              if (!window.confirm(`Unlink the sheet? The rows stay and become editable here.`)) return;
+              void act(async () => {
+                await source.unlinkSheet(dataset.name);
+                return "Unlinked. The rows are editable here now.";
+              });
+            }}
+          >
+            Unlink
+          </EditButton>
+        </div>
+      }
+    >
+      <p>
+        <a href={sheet.sheet_url} target="_blank" rel="noreferrer">
+          Open the sheet
+        </a>{" "}
+        · range <code>{sheet.sheet_range}</code> · synced every 15 minutes, one way. Last sync{" "}
+        {view.lastSync.at ? <Time iso={view.lastSync.at} /> : "never"} {statusPill}
+      </p>
+      <p className="muted small">
+        Columns:{" "}
+        {Object.entries(sheet.column_map)
+          .map(([from, to]) => (from === to ? to : `${from} → ${to}`))
+          .join(", ")}
+      </p>
+      {feedback}
+      <h3 className="panel__subtitle">Sync log</h3>
+      {log.error ? (
+        <p className="form-error">{log.error}</p>
+      ) : !log.data ? (
+        <p className="muted">Loading…</p>
+      ) : log.data.length === 0 ? (
+        <p className="empty">No sync runs yet.</p>
+      ) : (
+        <ul className="history">
+          {log.data.map((r) => (
+            <li key={r.id}>
+              <Time iso={r.started_at} /> · <strong>{r.status ?? "running"}</strong>
+              {r.status && r.status !== "failed" && ` · ${r.added} added, ${r.changed} changed, ${r.removed} removed`}
+              <Problems items={r.errors} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function LinkForm({ view, onLinked }: { view: DatasetView; onLinked: (message: string) => void }) {
+  const source = useLiveSource();
+  const { dataset } = view;
+  const columns = [dataset.key_field, ...dataset.fields.map((f) => f.name)];
+  const [url, setUrl] = useState("");
+  const [range, setRange] = useState("");
+  const [preview, setPreview] = useState<SheetPreview | null>(null);
+  const [columnMap, setColumnMap] = useState<Record<string, string> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const run = async (f: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await f();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const test = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      const result = await source.testSheet(dataset.name, url, range, columnMap);
+      setPreview(result);
+      setColumnMap(result.column_map);
+    });
+  };
+
+  // The map is sheet column -> data set column; the form picks a sheet column per data set column.
+  const sheetColumnFor = (target: string) =>
+    Object.entries(columnMap ?? {}).find(([, t]) => t === target)?.[0] ?? "";
+  const choose = (target: string, sheetColumn: string) => {
+    const next = Object.fromEntries(Object.entries(columnMap ?? {}).filter(([, t]) => t !== target));
+    if (sheetColumn) next[sheetColumn] = target;
+    setColumnMap(next);
+    setPreview((p) => p && { ...p, column_map: {} }); // test again before linking
+  };
+  const tested = preview !== null && JSON.stringify(preview.column_map) === JSON.stringify(columnMap);
+
+  return (
+    <form onSubmit={test}>
+      {view.serviceAccount && (
+        <p className="small">
+          First share the sheet with <code>{view.serviceAccount}</code> (Viewer is enough).
+        </p>
+      )}
+      <label className="field">
+        <span className="field__label">Sheet link</span>
+        <input
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="https://docs.google.com/spreadsheets/d/…"
+          required
+        />
+      </label>
+      <label className="field field--inline">
+        <span className="field__label">Range</span>
+        <input value={range} onChange={(e) => setRange(e.target.value)} placeholder="Prices!A1:F100" required />
+      </label>
+      {preview && (
+        <fieldset className="field">
+          <legend className="field__label">Columns (first row of the range)</legend>
+          {columns.map((c) => (
+            <label key={c} className="field field--inline">
+              <span>{c}</span>
+              <select aria-label={`Sheet column for ${c}`} value={sheetColumnFor(c)} onChange={(e) => choose(c, e.target.value)}>
+                <option value="">(none)</option>
+                {preview.header.map((h) => (
+                  <option key={h} value={h}>
+                    {h}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {preview && tested && preview.error && (
+        <p className="form-error" role="alert">
+          {preview.error}
+        </p>
+      )}
+      {preview && tested && !preview.error && (
+        <div role="status">
+          <p>
+            Test sync: {preview.counts.added} to add, {preview.counts.changed} to change, {preview.counts.unchanged}{" "}
+            unchanged, {preview.counts.removed} to remove
+            {preview.problems.length > 0 && `; ${preview.problems.length} row${preview.problems.length === 1 ? "" : "s"} would be skipped`}.
+          </p>
+          <Problems items={preview.problems} />
+        </div>
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="actions">
+        <button type="submit" className="button button--ghost" disabled={busy || !url.trim() || !range.trim()}>
+          Test sync
+        </button>
+        {tested && !preview?.error && (
+          <button
+            type="button"
+            className="button button--primary"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => onLinked(syncSummary(await source.linkSheet(dataset.name, url, range, columnMap ?? {}))))
+            }
+          >
+            Link and sync
+          </button>
+        )}
+      </div>
+    </form>
   );
 }

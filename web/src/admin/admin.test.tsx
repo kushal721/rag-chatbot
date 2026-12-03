@@ -97,6 +97,7 @@ class FakeApi {
       stale: true,
       last_synced_at: null,
       last_sync_status: null,
+      sheet: null,
     },
     {
       name: "departures",
@@ -111,8 +112,13 @@ class FakeApi {
       stale: false,
       last_synced_at: "2027-01-08T03:00:00Z",
       last_sync_status: "ok",
+      sheet: { sheet_url: "https://docs.google.com/spreadsheets/d/dep", sheet_range: "Departures!A1:D50", column_map: { key: "key", Seats: "seats_left" } },
     },
   ];
+  sheetRows: string[][] = [["key", "trek_name", "Price"], ["abc", "ABC", "990"]];
+  syncRuns: Record<string, unknown[]> = {
+    departures: [{ id: 2, started_at: "2027-01-08T03:00:00Z", finished_at: "2027-01-08T03:00:01Z", status: "partial", added: 0, changed: 1, removed: 0, errors: [{ row: 7, column: "Seats", message: "'many' is not a whole number" }] }],
+  };
   liveRows: Record<string, LiveRowOut[]> = {
     trek_prices: [{ key: "abc", values: { trek_name: "ABC", price_usd: 950 }, updated_at: "2027-01-02T03:00:00Z", updated_by: "seed" }],
     departures: [],
@@ -158,7 +164,30 @@ class FakeApi {
       if (verified[2] === "rechecked") Object.assign(found, { needs_recheck: false, recheck_reason: null });
       return json(this.detail(found.id));
     }
-    if (path === "/admin/live") return json({ items: this.liveSets });
+    if (path === "/admin/live") return json({ items: this.liveSets, service_account_email: "sync@demo.iam.gserviceaccount.com" });
+    const sheet = /^\/admin\/live\/(\w+)\/(sheet|sheet\/sync|sync-log)(?:\?dry_run=(\w+))?$/.exec(path);
+    if (sheet) {
+      const [, name, what, dryRun] = sheet;
+      const set = this.liveSets.find((s) => s.name === name)!;
+      if (what === "sync-log") return json({ items: this.syncRuns[name!] ?? [] });
+      const synced = { status: "ok", added: 0, changed: 1, unchanged: 0, removed: 0, problems: [] };
+      if (what === "sheet/sync") return json(synced);
+      if (method === "DELETE") {
+        Object.assign(set, { source: "manual", sheet: null });
+        return json(set);
+      }
+      const link = body as { sheet_url: string; sheet_range: string; column_map: Record<string, string> | null };
+      if (!link.sheet_url.startsWith("https://docs.google.com/")) return json({ detail: "Paste the sheet's link (https://docs.google.com/spreadsheets/d/…)." }, 422);
+      const columnMap = link.column_map ?? { key: "key", trek_name: "trek_name" };
+      const mapError = Object.values(columnMap).includes("price_usd") ? null : "Map a sheet column to price_usd (required).";
+      if (dryRun === "true") {
+        const counts = mapError ? { added: 0, changed: 0, unchanged: 0, removed: 0 } : { added: 0, changed: 1, unchanged: 0, removed: 0 };
+        return json({ header: this.sheetRows[0], column_map: columnMap, counts, problems: [], error: mapError });
+      }
+      if (mapError) return json({ detail: mapError }, 422);
+      Object.assign(set, { source: "sheet", sheet: { sheet_url: link.sheet_url, sheet_range: link.sheet_range, column_map: columnMap } });
+      return json({ dataset: set, sync: synced });
+    }
     const live = /^\/admin\/live\/(\w+)\/(rows|history|import|export)(?:\/([\w-]+))?(?:\?dry_run=(\w+))?$/.exec(path);
     if (live) {
       const [, name, what, key, dryRun] = live;
@@ -569,6 +598,54 @@ describe("signed in", () => {
       "/admin/live/trek_prices/import?dry_run=true",
       "/admin/live/trek_prices/import?dry_run=false",
     ]);
+  });
+
+  it("links a Google Sheet after a test sync with the column map", async () => {
+    const user = userEvent.setup();
+    visit("/admin/live/trek_prices");
+    await signIn(user);
+    expect(await screen.findByText("sync@demo.iam.gserviceaccount.com")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Sheet link"), "https://example.com/prices");
+    await user.type(screen.getByLabelText("Range"), "Prices!A1:C20");
+    await user.click(screen.getByRole("button", { name: "Test sync" }));
+    expect(await screen.findByText(/Paste the sheet's link/)).toBeInTheDocument();
+
+    const link = screen.getByLabelText("Sheet link");
+    await user.clear(link);
+    await user.type(link, "https://docs.google.com/spreadsheets/d/abc");
+    await user.click(screen.getByRole("button", { name: "Test sync" }));
+    // The sheet's "Price" column isn't named like the field: the API says so and sends the header.
+    expect(await screen.findByText("Map a sheet column to price_usd (required).")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Link and sync" })).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("Sheet column for price_usd"), "Price");
+    await user.click(screen.getByRole("button", { name: "Test sync" }));
+    expect(await screen.findByText(/Test sync: 0 to add, 1 to change/)).toBeInTheDocument();
+    // Changing the map again needs another test before linking.
+    await user.selectOptions(screen.getByLabelText("Sheet column for trek_name"), "(none)");
+    expect(screen.queryByRole("button", { name: "Link and sync" })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Sheet column for trek_name"), "trek_name");
+    await user.click(screen.getByRole("button", { name: "Test sync" }));
+    await user.click(await screen.findByRole("button", { name: "Link and sync" }));
+    expect(await screen.findByText("Synced: 0 added, 1 changed, 0 removed.")).toBeInTheDocument();
+    const linkCall = api.calls.filter((c) => c.path === "/admin/live/trek_prices/sheet").at(-1)!;
+    expect((linkCall.body as { column_map: Record<string, string> }).column_map).toEqual({ key: "key", trek_name: "trek_name", Price: "price_usd" });
+    expect(await screen.findByText(/Linked to a Google Sheet/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit abc" })).not.toBeInTheDocument();
+  });
+
+  it("syncs a linked sheet now, shows the sync log and unlinks", async () => {
+    const user = userEvent.setup();
+    visit("/admin/live/departures");
+    await signIn(user);
+    expect(await screen.findByText("Row 7, Seats: 'many' is not a whole number")).toBeInTheDocument();
+    expect(screen.getByText(/Seats → seats_left/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sync now" }));
+    expect(await screen.findByText("Synced: 0 added, 1 changed, 0 removed.")).toBeInTheDocument();
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: "Unlink" }));
+    expect(await screen.findByText("Unlinked. The rows are editable here now.")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Sheet link")).toBeInTheDocument();
   });
 
   it("keeps sheet-linked data read-only", async () => {
