@@ -1,6 +1,7 @@
 """Pure helpers of the review actions (app/pipeline/review.py)."""
 
-from app.pipeline.review import live_checks, strip_citations
+from app.pipeline.review import live_checks, prepare_template, strip_citations
+from tests.fakes import FakeRepo
 
 
 def test_strip_citations() -> None:
@@ -20,3 +21,21 @@ def test_live_checks_one_per_fact() -> None:
         {"dataset": "offers", "key": "group4", "field": "discount_percent"},
     ]
     assert live_checks("No placeholders.") == []
+
+
+async def test_prepare_marks_edits() -> None:
+    async def prepared(edited: str | None) -> bool:
+        result = await prepare_template(
+            draft="Annapurna Base Camp is at 4,130 m [D1].",
+            edited=edited,
+            question="How high is ABC?",
+            draft_live_facts=(),
+            entities={},
+            repos=FakeRepo(),
+        )
+        return result.edited
+
+    assert await prepared(None) is False
+    assert await prepared("   ") is False  # blank = the draft
+    assert await prepared(" Annapurna Base  Camp is at 4,130 m. ") is False  # spacing only
+    assert await prepared("Annapurna Base Camp is at 4,130 m above sea level.") is True

@@ -238,6 +238,7 @@ EMPTIED = {
     "live_fact_history",
     "sheet_sync_log",
     "settings",
+    "review_actions",
 }
 
 

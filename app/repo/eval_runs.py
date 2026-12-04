@@ -85,6 +85,9 @@ class PublishedResult:
     final_confidence: int | None
     answer: str | None
     notes: str | None
+    # A case from approval, copied from production with its id (#77): matched by this id,
+    # never added; left out if production no longer has it.
+    case_id: uuid.UUID | None = None
 
 
 class EvalRunsRepo(Protocol):
@@ -116,7 +119,8 @@ class EvalRunsRepo(Protocol):
 
     async def publish(self, run: EvalRun, results: Sequence[PublishedResult]) -> bool:
         """Copy a finished run from the test database (same id), in one transaction. Cases are
-        matched by slug; a missing one is added as a manual case. False if already there."""
+        matched by slug (a missing one is added as a manual case), cases from approval by
+        `case_id` (left out if missing). False if already there."""
         ...
 
 
@@ -328,10 +332,19 @@ class PgEvalRunsRepo:
                 return False
             for result in results:
                 case = result.case
-                found = await conn.execute(
-                    "select id from eval_cases where slug = %s", (case.slug,)
-                )
-                row = await found.fetchone()
+                if result.case_id is not None:
+                    found = await conn.execute(
+                        "select id from eval_cases where id = %s and origin = 'verified_answer'",
+                        (result.case_id,),
+                    )
+                    row = await found.fetchone()
+                    if row is None:
+                        continue
+                else:
+                    found = await conn.execute(
+                        "select id from eval_cases where slug = %s", (case.slug,)
+                    )
+                    row = await found.fetchone()
                 if row is None:
                     found = await conn.execute(
                         """
@@ -382,6 +395,7 @@ def _case_params(case: EvalCaseDef) -> tuple[Any, ...]:
 # Order matters: rows that others point at go last. Foreign keys to these tables are either
 # "on delete set null" or point from tables deleted earlier.
 _RESET_STATEMENTS: Sequence[str] = (
+    "delete from review_actions",
     "delete from question_log",
     "delete from verified_answers",
     "delete from question_groups",

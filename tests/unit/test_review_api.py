@@ -170,6 +170,9 @@ async def test_approve_draft_converts_live_values(client: TestClient, repos: Fak
         {"dataset": "trek_prices", "key": "abc", "field": "price_usd"}
     ]
     assert client.get("/admin/review").json()["total"] == 0
+    [action] = repos.review.actions
+    assert (action.group_id, action.action, action.edited) == (group_id, "approved", False)
+    assert action.created_at == FixedClock().now()
 
 
 async def test_after_approval_the_same_question_gets_the_verified_answer(
@@ -196,6 +199,7 @@ async def test_edited_text_is_saved_as_written(client: TestClient, repos: FakeRe
     ).json()
     assert body["answer_template"] == text
     assert body["converted"] == []
+    assert [(a.action, a.edited) for a in repos.review.actions] == [("approved", True)]
 
 
 async def test_literal_live_values_are_refused(client: TestClient, repos: FakeRepo) -> None:
@@ -263,6 +267,7 @@ async def test_out_of_scope(client: TestClient, repos: FakeRepo) -> None:
     assert client.get("/admin/review").json()["total"] == 0
     blank = client.post(f"/admin/groups/{group_id}/out-of-scope", json={"note": " "}).json()
     assert blank["admin_note"] is None
+    assert [(a.action, a.edited) for a in repos.review.actions] == [("out_of_scope", None)] * 2
 
 
 async def test_docs_missing_keeps_it_in_review(client: TestClient, repos: FakeRepo) -> None:
@@ -276,6 +281,7 @@ async def test_docs_missing_keeps_it_in_review(client: TestClient, repos: FakeRe
     again = client.post(f"/admin/groups/{group_id}/docs-missing", json={"note": "Still."}).json()
     assert again["flags"] == ["docs_missing"]
     assert client.get("/admin/review").json()["total"] == 1
+    assert [a.action for a in repos.review.actions] == ["docs_missing", "docs_missing"]
 
 
 @pytest.mark.parametrize("note", ["", "   "])

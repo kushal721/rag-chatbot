@@ -8,8 +8,10 @@ Runs every active case in `eval_cases` through the real answer pipeline (real LL
 embeddings, fixed clock), grades it (`grading.py`), stores `eval_runs` / `eval_results` and
 writes `reports/eval-YYYY-MM-DD.md`.
 
-It only ever connects to TEST_DATABASE_URL and refuses to start without it, or when it equals
-DATABASE_URL. Questions are not logged: the run is recorded in `eval_results` only.
+It runs only against TEST_DATABASE_URL and refuses to start without it, or when it equals
+DATABASE_URL. DATABASE_URL, when set, is used twice and never emptied: `--prepare` reads the
+cases from approval from it, and `--publish` inserts the finished run. Questions are not
+logged: the run is recorded in `eval_results` only.
 """
 
 import argparse
@@ -37,6 +39,7 @@ from app.pipeline.answer import PipelineDeps, PipelineResult, answer_question
 from app.pipeline.generate import load_prompt
 from app.repo import postgres_repos
 from app.repo.db import connect, create_pool
+from app.repo.eval_cases import ApprovedCase, PgEvalCasesRepo
 from app.repo.eval_runs import (
     EvalRun,
     EvalRunsRepo,
@@ -98,8 +101,8 @@ class RefusedError(Exception):
 
 
 def evaluation_database_url(settings: Settings) -> str:
-    """TEST_DATABASE_URL, the only database the evaluation uses. DATABASE_URL is never read
-    for a connection; it is only compared, so a production URL can never be evaluated."""
+    """TEST_DATABASE_URL, the only database the evaluation runs against and empties. It must
+    differ from DATABASE_URL, so a production database can never be evaluated or emptied."""
     if settings.test_database_url is None:
         raise RefusedError(
             "TEST_DATABASE_URL is not set. The evaluation only runs against a separate test "
@@ -257,11 +260,11 @@ async def evaluate(
 
 
 async def publish(evaluation: Evaluation, production: EvalRunsRepo) -> tuple[bool, int]:
-    """Copy the finished run and the results of its manual cases to the production database,
-    where the admin pages read them (docs/accuracy-reports.md "Publishing"). Cases created by
-    approval exist only in the test database's numbering and are left out.
-    Returns (published, results left out); published is False if the run was already there."""
-    manual = {c.id for c in evaluation.cases if c.origin == "manual"}
+    """Copy the finished run and its results to the production database, where the admin
+    pages read them (docs/accuracy-reports.md "Publishing"). Manual cases are matched by slug;
+    cases from approval were copied from production with their ids (#77) and are matched by
+    id. Returns (published, results sent); published is False if the run was already there."""
+    origin = {c.id: c.origin for c in evaluation.cases}
     rows = [
         PublishedResult(
             case=r.case,
@@ -271,12 +274,12 @@ async def publish(evaluation: Evaluation, production: EvalRunsRepo) -> tuple[boo
             final_confidence=r.final_confidence,
             answer=r.answer,
             notes=r.notes(),
+            case_id=r.case_id if origin.get(r.case_id) == "verified_answer" else None,
         )
         for r in evaluation.results
-        if r.case_id in manual
     ]
     published = await production.publish(evaluation.run, rows)
-    return published, len(evaluation.results) - len(rows)
+    return published, len(rows)
 
 
 def report_path(folder: Path, evaluation: Evaluation, tz: ZoneInfo) -> Path:
@@ -328,6 +331,19 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+async def read_approved(settings: Settings) -> list[ApprovedCase] | None:
+    """The active cases from approval in DATABASE_URL (one read, nothing written), or None
+    without DATABASE_URL (#77)."""
+    if settings.database_url is None:
+        return None
+    production = create_pool(settings.database_url.get_secret_value(), max_size=1)
+    await production.open()
+    try:
+        return await PgEvalCasesRepo(production).approved_cases()
+    finally:
+        await production.close()
+
+
 async def main(argv: list[str] | None = None, settings: Settings | None = None) -> int:
     args = _parser().parse_args(argv)
     settings = settings or Settings()
@@ -353,6 +369,7 @@ async def main(argv: list[str] | None = None, settings: Settings | None = None) 
         try:
             repos = postgres_repos(pool)
             if args.prepare:
+                approved = await read_approved(settings)
 
                 async def migrate() -> list[str]:
                     async with await connect(url) as conn:
@@ -372,6 +389,7 @@ async def main(argv: list[str] | None = None, settings: Settings | None = None) 
                     migrate=migrate,
                     reset=reset,
                     progress=say,
+                    approved=approved,
                 )
             deps = PipelineDeps(repos, embedder, llm, clock, settings, business, load_prompt())
             evaluation = await evaluate(
@@ -394,15 +412,14 @@ async def main(argv: list[str] | None = None, settings: Settings | None = None) 
     say(headline(evaluation.totals))
     say(f"Report: {path} (run {evaluation.run.id})")
     if args.publish and settings.database_url is not None:
-        # The only use of DATABASE_URL: one insert of the finished run's summary.
+        # One insert of the finished run and its results (with --prepare, one read before).
         production = create_pool(settings.database_url.get_secret_value(), max_size=1)
         await production.open()
         try:
-            published, left_out = await publish(evaluation, PgEvalRunsRepo(production))
+            published, sent = await publish(evaluation, PgEvalRunsRepo(production))
         finally:
             await production.close()
-        note = f" ({left_out} results of cases from approval left out)" if left_out else ""
-        say(("Published to DATABASE_URL" if published else "Already published") + note)
+        say(f"Published to DATABASE_URL ({sent} results)" if published else "Already published")
     return 0
 
 
