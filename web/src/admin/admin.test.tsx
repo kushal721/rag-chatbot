@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -276,6 +276,7 @@ beforeEach(() => {
     vi.fn(async (url: string, init?: RequestInit) => {
       const path = String(url).replace(/^https?:\/\/[^/]+/, "");
       if (path === "/admin/login") return loginResponse();
+      if (path === "/admin/access") return new Response(JSON.stringify({ public_read: false }), { status: 200 });
       if (path.startsWith("/admin/")) {
         expect(new Headers(init?.headers).get("Authorization")).toMatch(/^Bearer /);
         const body = init?.body instanceof FormData ? init.body : init?.body ? JSON.parse(String(init.body)) : null;
@@ -291,9 +292,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function visit(path: string) {
+async function visit(path: string) {
   window.history.pushState(null, "", path);
-  return render(<App />);
+  const view = render(<App />);
+  if (path.startsWith("/admin")) await waitFor(() => expect(screen.queryByText("Opening admin…")).not.toBeInTheDocument());
+  return view;
 }
 
 async function signIn(user: ReturnType<typeof userEvent.setup>) {
@@ -304,15 +307,15 @@ async function signIn(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("view-only demo (signed out)", () => {
-  it("shows the admin side with sample data and no chat widget", () => {
-    visit("/admin");
+  it("shows the admin side with sample data and no chat widget", async () => {
+    await visit("/admin");
     expect(screen.getByRole("heading", { name: "Review queue" })).toBeInTheDocument();
     expect(screen.getByText(/View-only demo\./)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Chat with us" })).not.toBeInTheDocument();
   });
 
   it("lists unanswered questions most asked first", async () => {
-    visit("/admin/review");
+    await visit("/admin/review");
     const rows = within(await screen.findByRole("table")).getAllByRole("row").slice(1);
     const asks = rows.map((r) => Number(within(r).getByText(/\d+×/).textContent!.replace("×", "")));
     expect(asks).toEqual([...asks].sort((a, b) => b - a));
@@ -321,7 +324,7 @@ describe("view-only demo (signed out)", () => {
 
   it("disables every edit control", async () => {
     const user = userEvent.setup();
-    visit("/admin/groups/g-abc-price");
+    await visit("/admin/groups/g-abc-price");
     expect(await screen.findByText(/SC-3 live data/)).toBeInTheDocument();
     for (const name of ["Approve answer", "Out of scope", "Docs missing info"]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
@@ -333,25 +336,25 @@ describe("view-only demo (signed out)", () => {
   });
 
   it("shows masked questions only", async () => {
-    visit("/admin/groups/g-itinerary-mail");
+    await visit("/admin/groups/g-itinerary-mail");
     expect(await screen.findByText(/\[email\].*\[phone\]/)).toBeInTheDocument();
   });
 
   it("re-check lists verified answers with missing live data or a past review date", async () => {
-    visit("/admin/review/recheck");
+    await visit("/admin/review/recheck");
     const table = await screen.findByRole("table");
     expect(within(table).getByText(/departures langtang-2027-03-28 was deleted/)).toBeInTheDocument();
     expect(within(table).getByText(/review date 2026-11-30 passed/)).toBeInTheDocument();
   });
 
   it("shows the settings with the switch disabled", async () => {
-    visit("/admin/settings");
+    await visit("/admin/settings");
     expect(await screen.findByText("LIVE_DATA_STALE_DAYS")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Switch the bot off" })).toBeDisabled();
   });
 
   it("documents mark the old booking policy as expired", async () => {
-    visit("/admin/documents");
+    await visit("/admin/documents");
     const row = (await screen.findByText("Booking and Cancellation Policy (2025)")).closest("tr")!;
     expect(row).toHaveTextContent("Expired");
     expect(within(row).getByRole("button", { name: /Retire/ })).toBeDisabled();
@@ -363,7 +366,7 @@ describe("signing in", () => {
   it("wrong password shows the API's reason and stays view-only", async () => {
     loginResponse = () => new Response("{}", { status: 401 });
     const user = userEvent.setup();
-    visit("/admin/login");
+    await visit("/admin/login");
     await user.type(screen.getByLabelText("Password"), "nope");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Wrong password.");
@@ -373,22 +376,22 @@ describe("signing in", () => {
   it("explains the lockout with the wait from Retry-After", async () => {
     loginResponse = () => new Response("{}", { status: 429, headers: { "Retry-After": "540" } });
     const user = userEvent.setup();
-    visit("/admin/login");
+    await visit("/admin/login");
     await user.type(screen.getByLabelText("Password"), "nope");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Try again in 9 minutes.");
   });
 
-  it("an expired stored token is dropped", () => {
+  it("an expired stored token is dropped", async () => {
     sessionStorage.setItem("yrt.admin.token", tokenExpiringIn(-1));
-    visit("/admin");
+    await visit("/admin");
     expect(screen.getByText(/View-only demo\./)).toBeInTheDocument();
     expect(sessionStorage.getItem("yrt.admin.token")).toBeNull();
   });
 
   it("sign out returns to view-only", async () => {
     const user = userEvent.setup();
-    visit("/admin");
+    await visit("/admin");
     await signIn(user);
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     expect(screen.getByText(/View-only demo\./)).toBeInTheDocument();
@@ -404,7 +407,7 @@ describe("signing in", () => {
 describe("signed in", () => {
   it("shows real questions from the API and approves the draft as it is", async () => {
     const user = userEvent.setup();
-    visit("/admin");
+    await visit("/admin");
     await signIn(user);
     const table = await screen.findByRole("table");
     expect(within(table).queryByText(/fly a drone/)).not.toBeInTheDocument(); // no sample data
@@ -438,7 +441,7 @@ describe("signed in", () => {
       ),
     );
     const user = userEvent.setup();
-    visit(`/admin/groups/${api.groups[0]!.id}`);
+    await visit(`/admin/groups/${api.groups[0]!.id}`);
     await signIn(user);
     const box = await screen.findByLabelText("Answer to approve");
     await user.clear(box);
@@ -463,7 +466,7 @@ describe("signed in", () => {
 
   it("marks a question out of scope with a note", async () => {
     const user = userEvent.setup();
-    visit(`/admin/groups/${api.groups[0]!.id}`);
+    await visit(`/admin/groups/${api.groups[0]!.id}`);
     await signIn(user);
     await user.type(await screen.findByLabelText(/^Note/), "Not offered");
     await user.click(screen.getByRole("button", { name: "Out of scope" }));
@@ -473,7 +476,7 @@ describe("signed in", () => {
 
   it("an expired session on the server signs out", async () => {
     const user = userEvent.setup();
-    visit("/admin");
+    await visit("/admin");
     await signIn(user);
     await screen.findByRole("table");
     vi.spyOn(api, "handle").mockReturnValue(new Response("{}", { status: 401 }));
@@ -494,7 +497,7 @@ describe("signed in", () => {
 
   it("verified answers come from the API: re-check, edit as a new version, retire", async () => {
     const user = userEvent.setup();
-    visit("/admin/verified");
+    await visit("/admin/verified");
     await signIn(user);
     const table = await screen.findByRole("table");
     expect(within(table).queryByText(/Everest Base Camp/)).not.toBeInTheDocument(); // no sample data
@@ -525,7 +528,7 @@ describe("signed in", () => {
 
   it("documents come from the API: upload a new one, retire one", async () => {
     const user = userEvent.setup();
-    visit("/admin/documents");
+    await visit("/admin/documents");
     await signIn(user);
     const row = (await screen.findByText("Permits and Entry Fees")).closest("tr")!;
     expect(row).toHaveTextContent("6");
@@ -560,7 +563,7 @@ describe("signed in", () => {
 
   it("live data comes from the API: the list shows stale data sets", async () => {
     const user = userEvent.setup();
-    visit("/admin/live");
+    await visit("/admin/live");
     await signIn(user);
     const card = (await screen.findByRole("link", { name: "Trek prices" })).closest("li")!;
     expect(card).toHaveTextContent("1 rows · Edited here");
@@ -569,7 +572,7 @@ describe("signed in", () => {
 
   it("edits a live data row through the API and shows the change", async () => {
     const user = userEvent.setup();
-    visit("/admin/live/trek_prices");
+    await visit("/admin/live/trek_prices");
     await signIn(user);
     await user.click(await screen.findByRole("button", { name: "Edit abc" }));
     const price = screen.getByRole("textbox", { name: "price_usd" });
@@ -589,7 +592,7 @@ describe("signed in", () => {
 
   it("checks a CSV file before importing it", async () => {
     const user = userEvent.setup();
-    visit("/admin/live/trek_prices");
+    await visit("/admin/live/trek_prices");
     await signIn(user);
     const input = await screen.findByLabelText("CSV file");
     await user.upload(input, new File(["key,trek_name,price_usd\n"], "bad.csv", { type: "text/csv" }));
@@ -613,7 +616,7 @@ describe("signed in", () => {
 
   it("links a Google Sheet after a test sync with the column map", async () => {
     const user = userEvent.setup();
-    visit("/admin/live/trek_prices");
+    await visit("/admin/live/trek_prices");
     await signIn(user);
     expect(await screen.findByText("sync@demo.iam.gserviceaccount.com")).toBeInTheDocument();
     await user.type(screen.getByLabelText("Sheet link"), "https://example.com/prices");
@@ -647,7 +650,7 @@ describe("signed in", () => {
 
   it("syncs a linked sheet now, shows the sync log and unlinks", async () => {
     const user = userEvent.setup();
-    visit("/admin/live/departures");
+    await visit("/admin/live/departures");
     await signIn(user);
     expect(await screen.findByText("Row 7, Seats: 'many' is not a whole number")).toBeInTheDocument();
     expect(screen.getByText(/Seats → seats_left/)).toBeInTheDocument();
@@ -661,7 +664,7 @@ describe("signed in", () => {
 
   it("switches the bot off and on", async () => {
     const user = userEvent.setup();
-    visit("/admin/settings");
+    await visit("/admin/settings");
     await signIn(user);
     expect(await screen.findByText("MAX_QUESTIONS_PER_SESSION_PER_DAY")).toBeInTheDocument();
     vi.spyOn(window, "confirm").mockReturnValue(true);
@@ -675,7 +678,7 @@ describe("signed in", () => {
 
   it("keeps sheet-linked data read-only", async () => {
     const user = userEvent.setup();
-    visit("/admin/live/departures");
+    await visit("/admin/live/departures");
     await signIn(user);
     expect(await screen.findByText(/Linked to a Google Sheet/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();

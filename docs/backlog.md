@@ -197,3 +197,13 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 ### #34 chore: release v1.0.0
 `type:task` `priority:must`
 - [ ] All Must issues closed; success criteria in `requirements.md` met; changelog, tag, GitHub release
+
+## v1.1 Package (2026-12-04: a chatbot any website can add)
+
+### #80 feat: all questions view and real data in the public admin
+`type:feature` `area:admin` `priority:must` · FR-8, FR-23, FR-24, ADR-0011
+- [x] `ADMIN_PUBLIC_READ` (default off): admin `GET` routes without a token; changes still need it; `GET /admin/access`
+- [x] `GET /admin/questions` (outcome, guest, text filters; paged) and the **All questions** page with guest conversations
+- [x] Signed-out admin reads the real API when public read is on, sample data otherwise
+
+Next, each its own issue: clearer admin tabs (what each page is for), website crawler as a knowledge source (sitemap + links, excluded paths, robots.txt, `noindex`, re-crawl), script-tag widget with business settings in admin, FAQ (admin-picked verified answers on a public page and in the widget).

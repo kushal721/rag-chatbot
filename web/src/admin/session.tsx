@@ -1,6 +1,6 @@
 /**
- * Admin sign-in. Signed out, the admin side is a read-only demo (ADR-0010); signed in, edit
- * controls work. The token from POST /admin/login lives in sessionStorage (gone when the tab
+ * Admin sign-in. Signed out, the admin side is read-only: the real data when the API allows
+ * public reads (ADR-0011), else sample data (ADR-0010). Signed in, edit controls work. The token from POST /admin/login lives in sessionStorage (gone when the tab
  * closes) and is dropped when it expires, read from its own `exp` claim.
  */
 import {
@@ -75,6 +75,10 @@ export async function requestToken(password: string): Promise<string> {
 interface Session {
   signedIn: boolean;
   token: string | null;
+  /** Read from the API: signed in, or signed out with ADMIN_PUBLIC_READ on (ADR-0011). */
+  api: boolean;
+  /** The API allows signed-out reads; null while that is being checked. */
+  publicRead: boolean | null;
   signIn: (password: string) => Promise<void>;
   signOut: () => void;
 }
@@ -82,12 +86,35 @@ interface Session {
 const SessionContext = createContext<Session>({
   signedIn: false,
   token: null,
+  api: false,
+  publicRead: false,
   signIn: async () => {},
   signOut: () => {},
 });
 
+/** Whether the API answers admin reads without a token. Unreachable or older API: no. */
+export async function checkPublicRead(): Promise<boolean> {
+  try {
+    const response = await fetch(`${API_URL}/admin/access`);
+    if (!response.ok) return false;
+    const body = (await response.json()) as { public_read?: unknown };
+    return body.public_read === true;
+  } catch {
+    return false;
+  }
+}
+
 export function AdminSessionProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(() => storedToken(Date.now()));
+  const [publicRead, setPublicRead] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void checkPublicRead().then((value) => live && setPublicRead(value));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const signOut = useCallback(() => {
     sessionStorage.removeItem(KEY);
@@ -109,8 +136,8 @@ export function AdminSessionProvider({ children }: { children: ReactNode }) {
   }, [token, signOut]);
 
   const value = useMemo(
-    () => ({ signedIn: token !== null, token, signIn, signOut }),
-    [token, signIn, signOut],
+    () => ({ signedIn: token !== null, token, api: token !== null || publicRead === true, publicRead, signIn, signOut }),
+    [token, publicRead, signIn, signOut],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

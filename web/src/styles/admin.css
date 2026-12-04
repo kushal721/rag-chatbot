@@ -252,6 +252,8 @@
 }
 
 .pill--ok,
+.pill--outcome-answered,
+.pill--outcome-verified,
 .pill--status-approved,
 .pill--status-active {
   background: #e3f1e6;
@@ -259,12 +261,15 @@
 }
 
 .pill--warn,
+.pill--outcome-clarified,
+.pill--outcome-fallback,
 .pill--status-needs_review {
   background: #fdf0d5;
   color: var(--warn);
 }
 
-.pill--bad {
+.pill--bad,
+.pill--outcome-error {
   background: #fde4e4;
   color: #9f1d1d;
 }
@@ -737,4 +742,58 @@ fieldset.field {
   padding: 0.3rem 0.5rem;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
+}
+
+/* All questions (#80) */
+.question-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.question-item {
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+}
+
+.question-item__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.question-item__question {
+  margin: 0;
+  font-weight: 600;
+}
+
+.question-item__meta {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.question-item__answer,
+.question-item__draft {
+  margin: 0.35rem 0;
+}
+
+.question-item__draft {
+  padding: 0.4rem 0.6rem;
+  border-left: 3px solid var(--warn);
+  background: #fdf8ec;
+}
+
+.question-item__label {
+  font-weight: 600;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.guest-filter {
+  margin: 0;
+  align-self: center;
 }

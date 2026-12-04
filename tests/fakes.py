@@ -54,7 +54,13 @@ from app.repo.live_data import (
     changed_fact_ids,
 )
 from app.repo.question_groups import GroupCandidate, LatestAnswer, QuestionGroup, ReviewStatus
-from app.repo.question_log import SHOWN_OUTCOMES, FeedbackTarget, NewLogEntry
+from app.repo.question_log import (
+    SHOWN_OUTCOMES,
+    FeedbackTarget,
+    LoggedQuestion,
+    NewLogEntry,
+    QuestionFilter,
+)
 from app.repo.reports import ActionRow, FreshnessCounts, GroupRow, LogRow
 from app.repo.retrieval import ChunkHit
 from app.repo.review import (
@@ -202,6 +208,33 @@ class FakeQuestionLogRepo:
                 self.feedback[log_id] = value
                 return FeedbackTarget(log_id, self.group_ids.get(log_id))
         return None
+
+    async def list_questions(
+        self, where: QuestionFilter, *, limit: int, offset: int
+    ) -> tuple[list[LoggedQuestion], int]:
+        rows = [
+            LoggedQuestion(
+                e.public_id,
+                e.created_at,
+                e.session_id,
+                e.question_masked,
+                e.outcome,
+                e.llm_confidence,
+                e.final_confidence,
+                e.answer_shown,
+                e.draft_answer,
+                e.fallback_reason,
+                self.group_ids.get(log_id),
+                self.feedback.get(log_id),
+            )
+            for log_id, e in sorted(
+                self.entries.items(), key=lambda kv: (kv[1].created_at, kv[0]), reverse=True
+            )
+            if (where.outcome is None or e.outcome == where.outcome)
+            and (where.session_id is None or e.session_id == where.session_id)
+            and (where.text is None or where.text.lower() in e.question_masked.lower())
+        ]
+        return rows[offset : offset + limit], len(rows)
 
     async def count_questions(
         self, *, since: datetime, session_id: str | None = None, client_hash: str | None = None

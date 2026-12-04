@@ -157,9 +157,11 @@ def test_admin_not_configured_is_503() -> None:
 
 
 def test_every_admin_route_requires_the_token() -> None:
-    """Guards the routes added later (#22-#26): only /admin/login may skip require_admin."""
+    """Guards the routes added later (#22-#26): only /admin/login and /admin/access (#80) may
+    skip require_admin."""
     assert [r.path for r in admin.login_router.routes if isinstance(r, APIRoute)] == [
-        "/admin/login"
+        "/admin/login",
+        "/admin/access",
     ]
     guarded = [admin.router, admin_live.router]
     for router in guarded:
@@ -170,5 +172,6 @@ def test_every_admin_route_requires_the_token() -> None:
     paths = set(create_app(settings()).openapi()["paths"])
     assert {p for p in paths if p.startswith("/admin")} == {
         "/admin/login",
+        "/admin/access",
         *(r.path for router in guarded for r in router.routes if isinstance(r, APIRoute)),
     }

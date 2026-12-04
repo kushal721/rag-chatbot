@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -32,6 +32,7 @@ beforeEach(() => {
       const method = init?.method ?? "GET";
       const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
       if (path === "/admin/login") return json({ token: token() });
+      if (path === "/admin/access") return new Response(JSON.stringify({ public_read: false }), { status: 200 });
       const body = init?.body ? JSON.parse(String(init.body)) : null;
       calls.push({ method, path, body });
       const days = /^\/admin\/insights\?days=(\d+)$/.exec(path);
@@ -63,9 +64,11 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-function visit(path: string) {
+async function visit(path: string) {
   window.history.pushState(null, "", path);
-  return render(<App />);
+  const view = render(<App />);
+  if (path.startsWith("/admin")) await waitFor(() => expect(screen.queryByText("Opening admin…")).not.toBeInTheDocument());
+  return view;
 }
 
 async function signIn(user: ReturnType<typeof userEvent.setup>) {
@@ -83,7 +86,7 @@ it("normalises topics like the API", () => {
 
 describe("view-only demo", () => {
   it("shows sample insights built from the demo groups", async () => {
-    visit("/admin/insights");
+    await visit("/admin/insights");
     const recent = await screen.findByRole("region", { name: "Top questions in the last 30 days" });
     expect(within(recent).getAllByRole("row")[1]).toHaveTextContent("How many days is the Everest Base Camp trek?");
     const unmet = screen.getByRole("region", { name: "Unmet demand" });
@@ -95,7 +98,7 @@ describe("view-only demo", () => {
   });
 
   it("the topic can't be changed signed out", async () => {
-    visit("/admin/groups/g-drone");
+    await visit("/admin/groups/g-drone");
     expect(await screen.findByText("gear")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Change" })).toBeDisabled();
   });
@@ -104,7 +107,7 @@ describe("view-only demo", () => {
 describe("signed in", () => {
   it("asks the API for the chosen period and warns when it outlasts the log", async () => {
     const user = userEvent.setup();
-    visit("/admin/insights");
+    await visit("/admin/insights");
     await signIn(user);
     const unmet = await screen.findByRole("region", { name: "Unmet demand" });
     expect(within(unmet).getByRole("link", { name: "Do you run Kanchenjunga treks?" })).toHaveAttribute(
@@ -121,7 +124,7 @@ describe("signed in", () => {
 
   it("sets a group's topic", async () => {
     const user = userEvent.setup();
-    visit(`/admin/groups/${GROUP}`);
+    await visit(`/admin/groups/${GROUP}`);
     await signIn(user);
     await user.click(await screen.findByRole("button", { name: "Add a topic" }));
     await user.type(screen.getByLabelText("Topic"), "Treks");

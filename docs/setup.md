@@ -50,6 +50,7 @@ python scripts/seed_eval.py data/seed              # check the evaluation seed, 
 | `ADMIN_PASSWORD` | strong password |
 | `ADMIN_TOKEN_SECRET`, `CRON_SECRET`, `CLIENT_HASH_SECRET` | random: `python -c "import secrets;print(secrets.token_urlsafe(32))"` |
 | `ALLOWED_ORIGINS` | `http://localhost:5173,https://<web>.vercel.app` |
+| `ADMIN_PUBLIC_READ` | `true` for the public portfolio demo (anyone can read the admin, ADR-0011); keep `false` for a real business |
 
 ## 7. Run locally
 
