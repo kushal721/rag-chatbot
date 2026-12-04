@@ -37,7 +37,8 @@ function detail(body: unknown, status: number): string {
   return status === 503 ? "The server isn't set up for this yet." : `Request failed (${status}).`;
 }
 
-export async function adminFetch<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
+/** `token` null: a signed-out read, allowed when the API has ADMIN_PUBLIC_READ on (ADR-0011). */
+export async function adminFetch<T>(token: string | null, path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${API_URL}${path}`, {
@@ -45,7 +46,7 @@ export async function adminFetch<T>(token: string, path: string, init: RequestIn
       headers: {
         // A FormData body (file upload) sets its own multipart Content-Type.
         ...(init.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...init.headers,
       },
     });
@@ -57,21 +58,21 @@ export async function adminFetch<T>(token: string, path: string, init: RequestIn
   if (response.status === 422 && body && typeof body === "object" && (body as { error?: string }).error === "literal_live_values") {
     throw new TemplateIssuesError((body as { items: TemplateIssue[] }).items);
   }
-  if (response.status === 401) throw new AdminApiError(401, "Your session has expired. Sign in again.");
+  if (response.status === 401) throw new AdminApiError(401, token ? "Your session has expired. Sign in again." : "Sign in to do this.");
   throw new AdminApiError(response.status, detail(body, response.status), body);
 }
 
 /** A GET whose body is text (CSV export). */
-export async function adminFetchText(token: string, path: string): Promise<string> {
+export async function adminFetchText(token: string | null, path: string): Promise<string> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${token}` } });
+    response = await fetch(`${API_URL}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
   } catch {
     throw new AdminApiError(0, "Can't reach the server. Is the API running?");
   }
   if (response.ok) return response.text();
   const body: unknown = await response.json().catch(() => null);
-  if (response.status === 401) throw new AdminApiError(401, "Your session has expired. Sign in again.");
+  if (response.status === 401) throw new AdminApiError(401, token ? "Your session has expired. Sign in again." : "Sign in to do this.");
   throw new AdminApiError(response.status, detail(body, response.status), body);
 }
 

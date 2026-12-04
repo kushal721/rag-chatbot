@@ -80,6 +80,9 @@ class Settings(BaseSettings):
     admin_token_hours: PositiveInt = 12
     admin_login_max_attempts: PositiveInt = 5
     admin_login_window_minutes: PositiveInt = 15
+    # Admin GET routes answer without a token (read-only public admin, ADR-0011). Changes always
+    # need the token. Off by default: turn it on only when every visitor may read the log.
+    admin_public_read: bool = False
     client_hash_secret: SecretStr | None = None
     cron_secret: SecretStr | None = None
     allowed_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]

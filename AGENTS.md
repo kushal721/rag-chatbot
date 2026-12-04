@@ -31,7 +31,7 @@ Never invent requirements, thresholds or table columns. Thresholds live in `app/
 - **LLM:** Groq (OpenAI-compatible, JSON output + tool calling) default, Gemini alternative, behind `app/llm.py`
 - **Documents:** PDF (`pypdf`), Markdown, plain text
 - **Google Sheets** (optional live-data source): Sheets API via service account
-- **Frontend** (`web/`): React + Vite + TypeScript, plain CSS, two apps in one: the public business site with a chat widget on every page (`/`, `/treks/…`, `/about`) and admin (`/admin`: a view-only demo with sample data when signed out, editable when signed in; ADR-0010)
+- **Frontend** (`web/`): React + Vite + TypeScript, plain CSS, two apps in one: the public business site with a chat widget on every page (`/`, `/treks/…`, `/about`) and admin (`/admin`: read-only when signed out — the real data with `ADMIN_PUBLIC_READ` on, else sample data — and editable when signed in; ADR-0010, ADR-0011)
 - Quality: **ruff**, **mypy** (strict, `app/`), **pytest**, **pytest-asyncio**, **respx**
 - Hosting: Render (API), Vercel (web), GitHub Actions (CI + scheduled jobs)
 
@@ -100,7 +100,7 @@ docs/
 1. **Confidence gate.** The user sees a generated answer **only** when the LLM's confidence is **100** *and* all safety checks pass. Anything else → fallback (or clarification). Never lower this gate in code.
 2. **Safety checks are code, not prompt.** Implement SC-1 to SC-4 from `docs/answer-pipeline.md` in `pipeline/safety.py` as pure, unit-tested functions. They can only **lower** confidence, never raise it.
 3. **Changing facts come from live data only.** Prices, departure dates, seats, offers and fees are read from `live_facts` via tools or placeholders. Never hard-code them, never trust them from document text (SC-3).
-4. **Hidden logging.** Every question is logged with answer, confidence, signals, sources and outcome — but confidence scores, drafts and logs are **never** returned by public endpoints. Public responses contain only what `docs/api.md` lists.
+4. **Hidden logging.** Every question is logged with answer, confidence, signals, sources and outcome — but confidence scores, drafts and logs are **never** returned by public endpoints, except admin `GET` routes when `ADMIN_PUBLIC_READ` is on (ADR-0011; off by default). Public responses contain only what `docs/api.md` lists.
 5. **Draft answers are always saved.** Below-100 answers are stored as drafts for review even though the user gets the fallback.
 6. **Verified answers are versioned, never overwritten.** An edit inserts a new version and marks the old one `superseded`.
 7. **Privacy.** Mask emails and phone numbers (`app/privacy.py`) before storing questions. Retention per `LOG_RETENTION_DAYS`. Show the privacy notice in the chat UI.
@@ -147,7 +147,7 @@ docs/
 ## 9. Do not
 
 - Change thresholds' meaning, the confidence gate, table schemas or public response shapes without being asked (schema change = new migration; never edit an applied one).
-- Expose confidence, drafts, logs or admin data on public endpoints.
+- Expose confidence, drafts, logs or admin data on public endpoints (the only exception is ADR-0011's opt-in public admin reads).
 - Disable tests, lint or type checks to get green CI.
 - Add analytics or third-party trackers to the web app.
 - Commit `.env`, service-account JSON, uploaded documents other than `data/sample-docs/`, or generated reports with personal data.

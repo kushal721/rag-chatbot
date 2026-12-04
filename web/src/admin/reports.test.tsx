@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -40,6 +40,7 @@ beforeEach(() => {
       const path = String(url).replace(/^https?:\/\/[^/]+/, "");
       const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
       if (path === "/admin/login") return json({ token: token() });
+      if (path === "/admin/access") return new Response(JSON.stringify({ public_read: false }), { status: 200 });
       calls.push(path);
       if (path.startsWith("/admin/reports/live?")) {
         if (path.includes("format=csv")) return new Response("section,metric,value\nvolume,questions,3\n");
@@ -58,9 +59,11 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-function visit(path: string) {
+async function visit(path: string) {
   window.history.pushState(null, "", path);
-  return render(<App />);
+  const view = render(<App />);
+  if (path.startsWith("/admin")) await waitFor(() => expect(screen.queryByText("Opening admin…")).not.toBeInTheDocument());
+  return view;
 }
 
 async function signIn(user: ReturnType<typeof userEvent.setup>) {
@@ -96,7 +99,7 @@ describe("helpers", () => {
 
 describe("view-only demo", () => {
   it("shows a sample live report without export", async () => {
-    visit("/admin/reports");
+    await visit("/admin/reports");
     expect(await screen.findByRole("heading", { name: "Volume" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Reports", current: "page" })).toBeInTheDocument();
     const unanswered = screen.getByRole("region", { name: "Top unanswered" });
@@ -109,7 +112,7 @@ describe("view-only demo", () => {
 
   it("shows the sample evaluation runs and a run's results", async () => {
     const user = userEvent.setup();
-    visit("/admin/reports/eval");
+    await visit("/admin/reports/eval");
     const rows = within(await screen.findByRole("table")).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
     await user.click(within(rows[1]!).getByRole("link"));
@@ -125,7 +128,7 @@ describe("view-only demo", () => {
 describe("signed in", () => {
   it("asks the API for the last 30 days, then for the last N questions", async () => {
     const user = userEvent.setup();
-    visit("/admin/reports");
+    await visit("/admin/reports");
     await signIn(user);
     const today = businessDay(new Date().toISOString(), business.timezone);
     await screen.findByRole("heading", { name: "Volume" });
@@ -142,7 +145,7 @@ describe("signed in", () => {
 
   it("refuses a start date after the end date", async () => {
     const user = userEvent.setup();
-    visit("/admin/reports");
+    await visit("/admin/reports");
     await signIn(user);
     await screen.findByRole("heading", { name: "Volume" });
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "2099-01-01" } });
@@ -155,7 +158,7 @@ describe("signed in", () => {
     const created = vi.fn(() => "blob:report");
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() }));
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    visit("/admin/reports");
+    await visit("/admin/reports");
     await signIn(user);
     await user.click(await screen.findByRole("button", { name: "Export CSV" }));
     await vi.waitFor(() => expect(click).toHaveBeenCalled());
@@ -166,7 +169,7 @@ describe("signed in", () => {
 
   it("lists published runs and says when a run is unknown", async () => {
     const user = userEvent.setup();
-    visit("/admin/reports/eval");
+    await visit("/admin/reports/eval");
     await signIn(user);
     const rows = within(await screen.findByRole("table")).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(1);

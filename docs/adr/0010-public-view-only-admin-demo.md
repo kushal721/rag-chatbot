@@ -1,6 +1,6 @@
 # 0010. Public view-only admin demo with sample data
 
-Date: 2026-12-03 · Status: Accepted
+Date: 2026-12-03 · Status: Accepted; partly superseded by [0011](0011-public-read-only-admin-with-real-data.md) (with `ADMIN_PUBLIC_READ` on, signed-out pages show the real data)
 
 ## Context
 This is a portfolio project: anyone visiting should be able to see how the owner's side works (the review queue, drafts with their confidence and safety checks, verified answers with versions, live data, documents) without a password. AGENTS.md rule 4 says confidence, drafts and logs are never returned by public endpoints, and FR-24 puts every `/admin/*` API route behind the admin token. Visitors' questions can hold personal details that masking doesn't catch (names, health conditions, travel dates), so showing real logs to the public is not acceptable, even for a demo business.

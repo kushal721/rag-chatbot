@@ -1,6 +1,7 @@
 /**
- * The admin side at /admin. Signed out it is a public, view-only demo with sample data
- * (ADR-0010); /admin/login signs in with ADMIN_PASSWORD and turns the edit controls on.
+ * The admin side at /admin. Signed out it is public and read-only: the real data when the API
+ * has ADMIN_PUBLIC_READ on (ADR-0011), else sample data (ADR-0010). /admin/login signs in with
+ * ADMIN_PASSWORD and turns the edit controls on.
  */
 import type { ReactNode } from "react";
 import { LogoMark } from "../components/Mountains";
@@ -11,6 +12,7 @@ import { GroupDetail } from "./pages/GroupDetail";
 import { Insights } from "./pages/Insights";
 import { LiveDataList, LiveDatasetPage } from "./pages/LiveData";
 import { Login } from "./pages/Login";
+import { Questions } from "./pages/Questions";
 import { EvalRun, EvalRuns, LiveReport } from "./pages/Reports";
 import { ReviewQueue } from "./pages/ReviewQueue";
 import { Settings } from "./pages/Settings";
@@ -19,6 +21,7 @@ import { AdminSessionProvider, RETURN_KEY, useAdminSession } from "./session";
 import { AdminStoreProvider } from "./store";
 
 const NAV = [
+  { to: "/admin/questions", label: "All questions", match: /^\/admin\/questions/ },
   { to: "/admin/review", label: "Review queue", match: /^\/admin(\/review|\/groups|\/?$)/ },
   { to: "/admin/verified", label: "Verified answers", match: /^\/admin\/verified/ },
   { to: "/admin/live", label: "Live data", match: /^\/admin\/live/ },
@@ -33,6 +36,7 @@ function route(path: string): ReactNode {
   if (p === "/admin" || p === "/admin/review") return <ReviewQueue list="unanswered" />;
   if (p === "/admin/review/thumbs-down") return <ReviewQueue list="thumbs_down" />;
   if (p === "/admin/review/recheck") return <ReviewQueue list="recheck" />;
+  if (p === "/admin/questions") return <Questions />;
   if (p === "/admin/verified") return <VerifiedList />;
   if (p === "/admin/live") return <LiveDataList />;
   if (p === "/admin/documents") return <Documents />;
@@ -55,7 +59,7 @@ function route(path: string): ReactNode {
 }
 
 function ModeBanner() {
-  const { signedIn, signOut } = useAdminSession();
+  const { signedIn, publicRead, signOut } = useAdminSession();
   if (signedIn) {
     return (
       <div className="mode mode--edit" role="status">
@@ -68,25 +72,41 @@ function ModeBanner() {
       </div>
     );
   }
+  const signIn = (
+    <Link
+      to="/admin/login"
+      className="button button--primary button--small"
+      onClick={() => sessionStorage.setItem(RETURN_KEY, window.location.pathname)}
+    >
+      Sign in to edit
+    </Link>
+  );
+  if (publicRead) {
+    return (
+      <div className="mode mode--view" role="status">
+        <p>
+          <strong>View-only, real data.</strong> This is the owner's side of the chatbot, live: every question
+          asked on the website shows up under All questions. Look around: nothing can be changed.
+        </p>
+        {signIn}
+      </div>
+    );
+  }
   return (
     <div className="mode mode--view" role="status">
       <p>
         <strong>View-only demo.</strong> This is the owner's side of the chatbot, with sample
         data for a fictional business. Look around: nothing can be changed.
       </p>
-      <Link
-        to="/admin/login"
-        className="button button--primary button--small"
-        onClick={() => sessionStorage.setItem(RETURN_KEY, window.location.pathname)}
-      >
-        Sign in to edit
-      </Link>
+      {signIn}
     </div>
   );
 }
 
 function Shell() {
   const { path } = useRouter();
+  const { signedIn, publicRead } = useAdminSession();
+  const ready = signedIn || publicRead !== null; // signed out: wait to know real vs sample data
   const login = path.replace(/\/+$/, "") === "/admin/login";
   return (
     <div className="admin">
@@ -121,8 +141,16 @@ function Shell() {
             </ul>
           </nav>
           <main id="admin-main" className="admin__main" tabIndex={-1}>
-            <ModeBanner />
-            {route(path)}
+            {ready ? (
+              <>
+                <ModeBanner />
+                {route(path)}
+              </>
+            ) : (
+              <p className="muted" role="status">
+                Opening admin…
+              </p>
+            )}
           </main>
         </div>
       )}

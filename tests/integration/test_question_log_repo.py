@@ -10,7 +10,13 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 
 from app.repo.db import create_pool
-from app.repo.question_log import FeedbackTarget, NewLogEntry, PgQuestionLogRepo, QuestionLogRepo
+from app.repo.question_log import (
+    FeedbackTarget,
+    NewLogEntry,
+    PgQuestionLogRepo,
+    QuestionFilter,
+    QuestionLogRepo,
+)
 from tests.fakes import KATHMANDU, FakeLogRow, FakeQuestionLogRepo
 
 NOW = datetime(2027, 1, 9, 10, 0, tzinfo=KATHMANDU)
@@ -161,6 +167,63 @@ class QuestionLogContract:
         assert await repo.set_feedback(old.public_id, 1, since=NOW) is None
         assert await repo.set_feedback(uuid.uuid4(), 1, since=NOW) is None
         assert [(await stored(i))["feedback"] for i in ids] == [1, None, None]
+
+    async def test_list_questions(self, repo: QuestionLogRepo, make_group: MakeGroup) -> None:
+        older = entry(created_at=NOW - timedelta(minutes=5), question_masked="Older ABC question")
+        shown = entry(
+            outcome="answered",
+            session_id="guest-2",
+            question_masked="Is the abc trek hard?",
+            answer_shown="It's moderate.",
+            draft_answer=None,
+            fallback_reason=None,
+            final_confidence=100,
+        )
+        same_time = entry(question_masked="Permits?")  # same created_at as `shown`, inserted later
+        ids = [await repo.insert(x) for x in (older, shown, same_time)]
+        group_id = await make_group()
+        await repo.set_group(ids[1], group_id)
+        await repo.set_feedback(shown.public_id, -1, since=NOW)
+
+        rows, total = await repo.list_questions(QuestionFilter(), limit=10, offset=0)
+        assert total == 3
+        assert [r.public_id for r in rows] == [
+            same_time.public_id,
+            shown.public_id,
+            older.public_id,
+        ]
+        row = rows[1]
+        assert (row.session_id, row.question, row.outcome) == (
+            "guest-2",
+            "Is the abc trek hard?",
+            "answered",
+        )
+        assert (row.answer_shown, row.draft_answer, row.final_confidence) == (
+            "It's moderate.",
+            None,
+            100,
+        )
+        assert (row.llm_confidence, row.group_id, row.feedback) == (100, group_id, -1)
+        assert rows[0].draft_answer == "It costs USD 950." and rows[0].group_id is None
+
+        page, total = await repo.list_questions(QuestionFilter(), limit=1, offset=1)
+        assert ([r.public_id for r in page], total) == ([shown.public_id], 3)
+        assert await repo.list_questions(QuestionFilter(), limit=10, offset=5) == ([], 3)
+
+        async def find(where: QuestionFilter) -> list[uuid.UUID]:
+            rows, total = await repo.list_questions(where, limit=10, offset=0)
+            assert total == len(rows)
+            return [r.public_id for r in rows]
+
+        assert await find(QuestionFilter(outcome="answered")) == [shown.public_id]
+        assert await find(QuestionFilter(session_id="s1")) == [
+            same_time.public_id,
+            older.public_id,
+        ]
+        assert await find(QuestionFilter(text="ABC")) == [shown.public_id, older.public_id]
+        assert await find(QuestionFilter(text="abc", session_id="s1")) == [older.public_id]
+        assert await find(QuestionFilter(text="100%_")) == []  # no wildcards
+        assert await find(QuestionFilter(outcome="error")) == []
 
 
 class TestFakeQuestionLogRepo(QuestionLogContract):

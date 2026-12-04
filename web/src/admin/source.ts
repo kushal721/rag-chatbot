@@ -1,7 +1,7 @@
 /**
- * Where the review pages get their data. Signed out: the sample data (view-only demo,
- * ADR-0010). Signed in: the review API (#22). Both have the same shape, so the pages don't
- * care which one they use.
+ * Where the admin pages get their data: the API when signed in, or signed out when the API
+ * allows public reads (`api`, ADR-0011); otherwise the sample data (view-only demo, ADR-0010).
+ * Both have the same shape, so the pages don't care which one they use.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { business } from "../content/business";
@@ -100,23 +100,23 @@ const LISTS: ReviewList[] = ["unanswered", "thumbs_down", "recheck"];
 const DEMO_PAGE = 1000;
 
 export function useReviewSource(): ReviewSource {
-  const { token, signOut } = useAdminSession();
+  const { token, api, signOut } = useAdminSession();
   const { state, edits } = useAdminStore();
 
   const call = useCallback(
     async <T,>(path: string, init?: RequestInit): Promise<T> => {
       try {
-        return await adminFetch<T>(token!, path, init);
+        return await adminFetch<T>(token, path, init);
       } catch (e) {
         if (e instanceof AdminApiError && e.status === 401) signOut();
         throw e;
       }
     },
-    [token, signOut],
+    [token, api, signOut],
   );
 
   return useMemo<ReviewSource>(() => {
-    if (token) {
+    if (api) {
       const page = (list: ReviewList, n: number) =>
         call<ReviewPage<QueueItemOut | RecheckItemOut>>(`/admin/review?list=${list}&page=${n}`);
       return {
@@ -194,7 +194,7 @@ export function useReviewSource(): ReviewSource {
       docsMissing: async (id, note) => edits.docsMissing(id, note),
       setTopic: async (id, topic) => edits.setTopic(id, topic),
     };
-  }, [token, call, state, edits]);
+  }, [api, call, state, edits]);
 }
 
 /** Loads `load()` and again whenever `deps` change or `reload()` is called. */
@@ -267,11 +267,11 @@ function liveRecheck(v: VerifiedOut, unresolved: string[], today: string): strin
 }
 
 export function useVerifiedSource(): VerifiedSource {
-  const { token, signOut } = useAdminSession();
+  const { token, api, signOut } = useAdminSession();
   const { state, edits } = useAdminStore();
 
   return useMemo<VerifiedSource>(() => {
-    if (token) {
+    if (api) {
       const call = async <T,>(path: string, init?: RequestInit): Promise<T> => {
         try {
           return await adminFetch<T>(token, path, init);
@@ -353,7 +353,7 @@ export function useVerifiedSource(): VerifiedSource {
       retire: async (id) => edits.retire(id),
       rechecked: async (id) => edits.rechecked(id),
     };
-  }, [token, signOut, state, edits]);
+  }, [token, api, signOut, state, edits]);
 }
 
 // --- Documents (#24) ----------------------------------------------------------------------------
@@ -409,11 +409,11 @@ const documentRow = (d: DocumentOut): DocumentRow => ({
 });
 
 export function useDocumentsSource(): DocumentsSource {
-  const { token, signOut } = useAdminSession();
+  const { token, api, signOut } = useAdminSession();
   const { state } = useAdminStore();
 
   return useMemo<DocumentsSource>(() => {
-    if (token) {
+    if (api) {
       const call = async <T,>(path: string, init?: RequestInit): Promise<T> => {
         try {
           return await adminFetch<T>(token, path, init);
@@ -464,7 +464,7 @@ export function useDocumentsSource(): DocumentsSource {
       upload: viewOnly,
       retire: viewOnly,
     };
-  }, [token, signOut, state]);
+  }, [token, api, signOut, state]);
 }
 
 // --- Live data (#25) ----------------------------------------------------------------------------
@@ -548,11 +548,11 @@ export function datasetCsv(dataset: LiveDataset): string {
 }
 
 export function useLiveSource(): LiveSource {
-  const { token, signOut } = useAdminSession();
+  const { token, api, signOut } = useAdminSession();
   const { state, edits } = useAdminStore();
 
   return useMemo<LiveSource>(() => {
-    if (token) {
+    if (api) {
       const call = async <T,>(path: string, init?: RequestInit): Promise<T> => {
         try {
           return await adminFetch<T>(token, path, init);
@@ -726,7 +726,7 @@ export function useLiveSource(): LiveSource {
         return datasetCsv(d);
       },
     };
-  }, [token, signOut, state, edits]);
+  }, [token, api, signOut, state, edits]);
 }
 
 // --- Settings (#27) -----------------------------------------------------------------------------
@@ -758,9 +758,9 @@ const DEMO_SETTINGS: SettingsView = {
 };
 
 export function useSettingsSource(): SettingsSource {
-  const { token, signOut } = useAdminSession();
+  const { token, api, signOut } = useAdminSession();
   return useMemo<SettingsSource>(() => {
-    if (token) {
+    if (api) {
       const call = async <T,>(path: string, init?: RequestInit): Promise<T> => {
         try {
           return await adminFetch<T>(token, path, init);
@@ -781,7 +781,7 @@ export function useSettingsSource(): SettingsSource {
       get: async () => DEMO_SETTINGS,
       setBotEnabled: () => Promise.reject(new EditError("View-only demo: sign in to change settings.")),
     };
-  }, [token, signOut]);
+  }, [token, api, signOut]);
 }
 
 // --- Reports (#30) ------------------------------------------------------------------------------
@@ -797,10 +797,10 @@ export interface ReportsSource {
 }
 
 export function useReportsSource(): ReportsSource {
-  const { token, signOut } = useAdminSession();
+  const { token, api, signOut } = useAdminSession();
   const { state } = useAdminStore();
   return useMemo<ReportsSource>(() => {
-    if (token) {
+    if (api) {
       const guard = async <T,>(f: () => Promise<T>): Promise<T> => {
         try {
           return await f();
@@ -835,5 +835,114 @@ export function useReportsSource(): ReportsSource {
       evalRun: async (id) => demoEvalDetail(id),
       insights: async (days) => demoInsights(state.groups, days, state.now, business.timezone),
     };
-  }, [token, signOut, state.now, state.groups]);
+  }, [token, api, signOut, state.now, state.groups]);
+}
+
+// --- All questions (#80) ------------------------------------------------------------------------
+
+export type Outcome = "answered" | "verified" | "clarified" | "fallback" | "error" | "rate_limited";
+
+/** One logged question, as GET /admin/questions returns it. */
+export interface QuestionRow {
+  id: string;
+  asked_at: string;
+  guest: string | null;
+  question: string;
+  outcome: Outcome;
+  llm_confidence: number | null;
+  confidence: number | null;
+  answer: string | null;
+  draft: string | null;
+  fallback_reason: string | null;
+  group_id: string | null;
+  feedback: number | null;
+}
+
+export interface QuestionQuery {
+  outcome: Outcome | null;
+  guest: string | null;
+  text: string;
+  page: number;
+}
+
+export interface QuestionPage {
+  page: number;
+  page_size: number;
+  total: number;
+  items: QuestionRow[];
+}
+
+export interface QuestionsSource {
+  live: boolean;
+  list: (query: QuestionQuery) => Promise<QuestionPage>;
+}
+
+export function questionQueryString(query: QuestionQuery): string {
+  const params = new URLSearchParams();
+  if (query.outcome) params.set("outcome", query.outcome);
+  if (query.guest) params.set("guest", query.guest);
+  if (query.text.trim()) params.set("q", query.text.trim());
+  params.set("page", String(query.page));
+  return params.toString();
+}
+
+const SHOWN: Outcome[] = ["answered", "verified", "clarified"];
+
+/** The sample groups' questions as a question log (one fictional guest per group). */
+export function demoQuestions(groups: QuestionGroup[]): QuestionRow[] {
+  return groups
+    .flatMap((g, gi) =>
+      g.recent_questions.map((q, qi) => {
+        const outcome = q.outcome as Outcome;
+        const shown = SHOWN.includes(outcome);
+        return {
+          id: `${g.id}-${qi}`,
+          asked_at: q.asked_at,
+          guest: `demo-guest-${(gi % 4) + 1}`,
+          question: q.question,
+          outcome,
+          llm_confidence: q.confidence,
+          confidence: q.confidence,
+          answer: shown ? g.latest_answer : null,
+          draft: shown ? null : g.latest_answer,
+          fallback_reason: shown ? null : g.fallback_reason,
+          group_id: g.id,
+          feedback: null,
+        };
+      }),
+    )
+    .sort((a, b) => b.asked_at.localeCompare(a.asked_at));
+}
+
+export function useQuestionsSource(): QuestionsSource {
+  const { token, api, signOut } = useAdminSession();
+  const { state } = useAdminStore();
+  return useMemo<QuestionsSource>(() => {
+    if (api) {
+      return {
+        live: true,
+        list: async (query) => {
+          try {
+            return await adminFetch<QuestionPage>(token, `/admin/questions?${questionQueryString(query)}`);
+          } catch (e) {
+            if (e instanceof AdminApiError && e.status === 401) signOut();
+            throw e;
+          }
+        },
+      };
+    }
+    return {
+      live: false,
+      list: async (query) => {
+        const text = query.text.trim().toLowerCase();
+        const rows = demoQuestions(state.groups).filter(
+          (r) =>
+            (!query.outcome || r.outcome === query.outcome) &&
+            (!query.guest || r.guest === query.guest) &&
+            (!text || r.question.toLowerCase().includes(text)),
+        );
+        return { page: 1, page_size: DEMO_PAGE, total: rows.length, items: rows };
+      },
+    };
+  }, [token, api, signOut, state.groups]);
 }

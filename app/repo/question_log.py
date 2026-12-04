@@ -46,6 +46,32 @@ class FeedbackTarget:
 
 # Only answers the user actually saw can be rated (FR-12).
 SHOWN_OUTCOMES = ("answered", "verified")
+OUTCOMES = ("answered", "verified", "clarified", "fallback", "error", "rate_limited")
+
+
+@dataclass(frozen=True)
+class LoggedQuestion:
+    """One question_log row as the admin's All questions list shows it (#80)."""
+
+    public_id: uuid.UUID
+    created_at: datetime
+    session_id: str | None  # the guest id: the chat's random per-browser session
+    question: str  # masked
+    outcome: str
+    llm_confidence: int | None
+    final_confidence: int | None
+    answer_shown: str | None
+    draft_answer: str | None
+    fallback_reason: str | None
+    group_id: uuid.UUID | None
+    feedback: int | None
+
+
+@dataclass(frozen=True)
+class QuestionFilter:
+    outcome: str | None = None
+    session_id: str | None = None
+    text: str | None = None  # case-insensitive substring of the masked question
 
 
 class QuestionLogRepo(Protocol):
@@ -69,6 +95,12 @@ class QuestionLogRepo(Protocol):
     ) -> FeedbackTarget | None:
         """Store the vote (the last one wins) on a shown answer created at or after `since`;
         None when there is no such row."""
+        ...
+
+    async def list_questions(
+        self, where: QuestionFilter, *, limit: int, offset: int
+    ) -> tuple[list[LoggedQuestion], int]:
+        """Rows matching `where`, newest first (ties: latest inserted first), and their total."""
         ...
 
 
@@ -171,3 +203,63 @@ class PgQuestionLogRepo:
             )
             row = await cur.fetchone()
         return None if row is None else FeedbackTarget(int(row["id"]), row["group_id"])
+
+    async def list_questions(
+        self, where: QuestionFilter, *, limit: int, offset: int
+    ) -> tuple[list[LoggedQuestion], int]:
+        params = {
+            "outcome": where.outcome,
+            "session_id": where.session_id,
+            "text": where.text,
+            "limit": limit,
+            "offset": offset,
+        }
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                select public_id, created_at, session_id, question_masked, outcome,
+                       llm_confidence, final_confidence, answer_shown, draft_answer,
+                       fallback_reason, group_id, feedback, count(*) over () as total
+                from question_log
+                where (%(outcome)s::text is null or outcome = %(outcome)s)
+                  and (%(session_id)s::text is null or session_id = %(session_id)s)
+                  and (%(text)s::text is null
+                       or strpos(lower(question_masked), lower(%(text)s)) > 0)
+                order by created_at desc, id desc
+                limit %(limit)s offset %(offset)s
+                """,
+                params,
+            )
+            rows = await cur.fetchall()
+            if rows:
+                total = int(rows[0]["total"])
+            else:
+                cur = await conn.execute(
+                    """
+                    select count(*) as n from question_log
+                    where (%(outcome)s::text is null or outcome = %(outcome)s)
+                      and (%(session_id)s::text is null or session_id = %(session_id)s)
+                      and (%(text)s::text is null
+                           or strpos(lower(question_masked), lower(%(text)s)) > 0)
+                    """,
+                    params,
+                )
+                row = await cur.fetchone()
+                total = 0 if row is None else int(row["n"])
+        return [
+            LoggedQuestion(
+                r["public_id"],
+                r["created_at"],
+                r["session_id"],
+                r["question_masked"],
+                r["outcome"],
+                r["llm_confidence"],
+                r["final_confidence"],
+                r["answer_shown"],
+                r["draft_answer"],
+                r["fallback_reason"],
+                r["group_id"],
+                r["feedback"],
+            )
+            for r in rows
+        ], total

@@ -31,6 +31,7 @@ from app.privacy import client_hash, mask
 from app.repo import Repos
 from app.repo.documents import DocumentRecord
 from app.repo.eval_runs import EvalRun, case_label
+from app.repo.question_log import QuestionFilter
 from app.repo.review import AlreadyApprovedError, GroupDetail
 from app.repo.settings import BOT_ENABLED, bot_enabled
 from app.repo.verified import NotActiveError, Revision, VerifiedAnswer
@@ -68,11 +69,17 @@ def _client_key(request: Request, settings: Settings) -> str:
     return client_hash(ip, settings.client_hash_secret.get_secret_value())
 
 
+READ_METHODS = frozenset({"GET", "HEAD"})
+
+
 async def require_admin(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> None:
+    """The admin token, except for reads when ADMIN_PUBLIC_READ is on (ADR-0011)."""
     settings: Settings = request.app.state.settings
+    if settings.admin_public_read and request.method in READ_METHODS:
+        return
     secrets = _secrets(settings)
     if secrets is None:
         raise HTTPException(503, NOT_CONFIGURED)
@@ -128,6 +135,17 @@ async def login(body: LoginRequest, request: Request) -> LoginResponse:
     issued = issue_token(token_secret, now, settings.admin_token_hours)
     logger.info("admin login", extra={"expires_at": issued.expires_at.isoformat()})
     return LoginResponse(token=issued.token)
+
+
+class AccessOut(BaseModel):
+    public_read: bool
+
+
+@login_router.get("/access")
+async def access(request: Request) -> AccessOut:
+    """Whether admin pages can be read without signing in (ADR-0011)."""
+    settings: Settings = request.app.state.settings
+    return AccessOut(public_read=settings.admin_public_read)
 
 
 # --- Review queue and actions (#22; FR-10, FR-11) ------------------------------------------
@@ -463,6 +481,72 @@ async def docs_missing(group_id: uuid.UUID, body: DocsMissingRequest, request: R
     if not await repos.review.mark_docs_missing(group_id, body.note.strip(), at=at):
         raise HTTPException(404, "No such question group.")
     return _group_out(await _detail(repos, group_id))
+
+
+# --- All questions (#80) ----------------------------------------------------------------------
+
+
+class QuestionOut(BaseModel):
+    id: uuid.UUID  # the public id (the chat reply's log_id)
+    asked_at: datetime
+    guest: str | None  # the chat's per-browser session id
+    question: str
+    outcome: str
+    llm_confidence: int | None
+    confidence: int | None
+    answer: str | None  # what the visitor saw
+    draft: str | None  # saved even when the visitor got the fallback
+    fallback_reason: str | None
+    group_id: uuid.UUID | None
+    feedback: int | None
+
+
+class QuestionPage(BaseModel):
+    page: int
+    page_size: int
+    total: int
+    items: builtins.list[QuestionOut]
+
+
+Outcome = Literal["answered", "verified", "clarified", "fallback", "error", "rate_limited"]
+
+
+@router.get("/questions")
+async def all_questions(
+    request: Request,
+    outcome: Outcome | None = None,
+    guest: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    page: Annotated[int, Query(ge=1, le=10_000)] = 1,
+) -> QuestionPage:
+    text = (q or "").strip() or None
+    rows, total = await _repos(request).question_log.list_questions(
+        QuestionFilter(outcome=outcome, session_id=guest, text=text),
+        limit=PAGE_SIZE,
+        offset=(page - 1) * PAGE_SIZE,
+    )
+    return QuestionPage(
+        page=page,
+        page_size=PAGE_SIZE,
+        total=total,
+        items=[
+            QuestionOut(
+                id=r.public_id,
+                asked_at=r.created_at,
+                guest=r.session_id,
+                question=r.question,
+                outcome=r.outcome,
+                llm_confidence=r.llm_confidence,
+                confidence=r.final_confidence,
+                answer=r.answer_shown,
+                draft=r.draft_answer,
+                fallback_reason=r.fallback_reason,
+                group_id=r.group_id,
+                feedback=r.feedback,
+            )
+            for r in rows
+        ],
+    )
 
 
 # --- Verified answers (#23, FR-14) ----------------------------------------------------------
