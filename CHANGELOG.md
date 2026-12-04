@@ -48,6 +48,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 ### Changed
 - Live data seed loading (`app/livedata/seed.py`), document folder loading (`app/ingest/folder.py`) and the evaluation seed check (`load_eval_seed`) moved into `app/` so the scripts and the evaluation runner share them; seed files with invalid YAML now give a file error instead of a traceback
 - Recommended Groq model is now `openai/gpt-oss-120b`: with the `answer` tool it passes the tool round trip, while `qwen/qwen3.8-27b` often garbles tool names; `scripts/check_llm.py` offers the `answer` tool like the pipeline (#13)
+- README: architecture diagram (`docs/architecture.svg`), what's in the admin, how to run the evaluation, the web app in the quick start; demo video script (`docs/demo-video.md`); backlog boxes ticked for #1–#20, which had shipped (#33)
 
 ### Fixed
 - Groq `tool_use_failed` (the model called a tool that wasn't offered) is retried once like a 5xx instead of failing at once (#13)
