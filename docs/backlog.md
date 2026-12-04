@@ -206,4 +206,8 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 - [x] `GET /admin/questions` (outcome, guest, text filters; paged) and the **All questions** page with guest conversations
 - [x] Signed-out admin reads the real API when public read is on, sample data otherwise
 
-Next, each its own issue: clearer admin tabs (what each page is for), website crawler as a knowledge source (sitemap + links, excluded paths, robots.txt, `noindex`, re-crawl), script-tag widget with business settings in admin, FAQ (admin-picked verified answers on a public page and in the widget).
+### #82 feat: clearer admin: start page, grouped menu, plain names
+`type:feature` `area:admin` `priority:must` · FR-23
+- [x] Start here at `/admin`; grouped menu with hints; "What it is / What to do here" on every page; To review, Approved answers
+
+Next, each its own issue: website crawler as a knowledge source (sitemap + links, excluded paths, robots.txt, `noindex`, re-crawl), script-tag widget with business settings in admin, FAQ (admin-picked verified answers on a public page and in the widget).

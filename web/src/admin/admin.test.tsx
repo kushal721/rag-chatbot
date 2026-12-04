@@ -309,7 +309,7 @@ async function signIn(user: ReturnType<typeof userEvent.setup>) {
 describe("view-only demo (signed out)", () => {
   it("shows the admin side with sample data and no chat widget", async () => {
     await visit("/admin");
-    expect(screen.getByRole("heading", { name: "Review queue" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Start here" })).toBeInTheDocument();
     expect(screen.getByText(/View-only demo\./)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Chat with us" })).not.toBeInTheDocument();
   });
@@ -407,7 +407,7 @@ describe("signing in", () => {
 describe("signed in", () => {
   it("shows real questions from the API and approves the draft as it is", async () => {
     const user = userEvent.setup();
-    await visit("/admin");
+    await visit("/admin/review");
     await signIn(user);
     const table = await screen.findByRole("table");
     expect(within(table).queryByText(/fly a drone/)).not.toBeInTheDocument(); // no sample data
@@ -423,7 +423,7 @@ describe("signed in", () => {
     const approve = api.calls.find((c) => c.path.endsWith("/approve"))!;
     expect(approve.body).toEqual({ review_by: null }); // unchanged draft: the API converts it
 
-    await user.click(within(screen.getByRole("navigation", { name: "Admin" })).getByRole("link", { name: "Review queue" }));
+    await user.click(within(screen.getByRole("navigation", { name: "Admin" })).getByRole("link", { name: "To review" }));
     expect(await screen.findByText("All caught up.")).toBeInTheDocument();
   });
 
@@ -476,7 +476,7 @@ describe("signed in", () => {
 
   it("an expired session on the server signs out", async () => {
     const user = userEvent.setup();
-    await visit("/admin");
+    await visit("/admin/review");
     await signIn(user);
     await screen.findByRole("table");
     vi.spyOn(api, "handle").mockReturnValue(new Response("{}", { status: 401 }));
@@ -566,7 +566,7 @@ describe("signed in", () => {
     await visit("/admin/live");
     await signIn(user);
     const card = (await screen.findByRole("link", { name: "Trek prices" })).closest("li")!;
-    expect(card).toHaveTextContent("1 rows · Edited here");
+    expect(card).toHaveTextContent("1 row · Edited here");
     expect(within(card).getByText("Stale")).toBeInTheDocument();
   });
 

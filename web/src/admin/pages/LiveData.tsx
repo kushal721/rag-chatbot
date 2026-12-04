@@ -14,7 +14,7 @@ import {
 } from "../source";
 import { EditError, useAdminStore } from "../store";
 import type { LiveDataset, LiveRow } from "../types";
-import { daysAgo, downloadText, EditButton, Panel, Time } from "../ui";
+import { daysAgo, downloadText, EditButton, PageIntro, Panel, Time } from "../ui";
 
 function message(e: unknown): string {
   if (e instanceof EditError || e instanceof AdminApiError || e instanceof RowFieldError) return e.message;
@@ -39,11 +39,7 @@ export function LiveDataList() {
   const sets = useLoad(() => source.list(), [source]);
   return (
     <>
-      <h1 className="admin__title">Live data</h1>
-      <p className="muted">
-        Prices, departures, offers and fees change often, so the bot reads them only from here,
-        never from documents. Each data set is edited here or linked to a Google Sheet.
-      </p>
+      <PageIntro id="live" />
       {sets.error ? (
         <Failed error={sets.error} retry={sets.reload} />
       ) : !sets.data ? (
@@ -61,7 +57,7 @@ export function LiveDataList() {
               </h2>
               <p className="muted small">{d.description}</p>
               <p className="dataset-card__meta">
-                {d.rows} rows · {d.source === "sheet" ? "Google Sheet" : "Edited here"} · updated{" "}
+                {d.rows} {d.rows === 1 ? "row" : "rows"} · {d.source === "sheet" ? "Google Sheet" : "Edited here"} · updated{" "}
                 {daysAgo(d.updated_at, source.live ? new Date().toISOString() : state.now)}
                 {d.stale && <span className="pill pill--warn">Stale</span>}
               </p>

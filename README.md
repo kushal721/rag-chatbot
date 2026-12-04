@@ -41,17 +41,18 @@ Full spec: [docs/answer-pipeline.md](docs/answer-pipeline.md).
 
 ## What's in the admin
 
-`/admin` is a public, **view-only demo** with fictional sample data; signing in with `ADMIN_PASSWORD` turns editing on.
+`/admin` is public and **read-only** when signed out: the real questions and data with `ADMIN_PUBLIC_READ=true` (ADR-0011), otherwise fictional sample data. Signing in with `ADMIN_PASSWORD` turns editing on. It opens on **Start here**, which explains the workflow and each tab; every page starts with what it is and what to do there.
 
-| Page | What the owner does there |
-|---|---|
-| Review queue | Unanswered questions most asked first, 👎 answers, verified answers to re-check; see the draft, its confidence, the model's reason and every safety check; approve (live values become placeholders), mark out of scope or docs missing, set a topic |
-| Verified answers | Version history, live preview, edit (a new version), retire |
-| Live data | Prices, departures, fees and offers with typed validation and change history; CSV import/export; link a Google Sheet (synced every 15 minutes) |
-| Documents | Upload a new version (re-indexed; linked verified answers flagged for re-check), retire |
-| Reports | Live report for a date range or the last N questions (Markdown/CSV export) and the evaluation runs |
-| Insights | Top questions and trends, unmet demand, topics, busiest hours, weekly fallback rate |
-| Settings | Switch the bot off (everyone gets the contact details) |
+| Menu | Page (API name) | What the owner does there |
+|---|---|---|
+| Questions | All questions | Every question asked, newest first, with the guest id, what the visitor saw, the draft held back and the confidence; one guest's conversation |
+| Questions | To review (review queue) | Unanswered questions most asked first, 👎 answers, approved answers to re-check; see the draft, its confidence, the model's reason and every safety check; approve (live values become placeholders), mark out of scope or docs missing, set a topic |
+| What the bot knows | Approved answers (verified answers) | Version history, live preview, edit (a new version), retire |
+| What the bot knows | Live data | Prices, departures, fees, offers and the deposit with typed validation and change history; CSV import/export; link a Google Sheet (synced every 15 minutes) |
+| What the bot knows | Documents | Upload a new version (re-indexed; linked approved answers flagged for re-check), retire |
+| Results | Reports | Real questions for a date range or the last N questions (Markdown/CSV export), and the accuracy test runs |
+| Results | Insights | Top questions and trends, unmet demand, topics, busiest hours, weekly fallback rate |
+| Setup | Settings | Switch the bot off (everyone gets the contact details) |
 
 ## Accuracy evaluation
 

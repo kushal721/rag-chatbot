@@ -1,6 +1,7 @@
 /** Small shared pieces of the admin pages. */
 import { useId, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { business } from "../content/business";
+import { section, type SectionId } from "./sections";
 import { EditError, useAdminStore } from "./store";
 
 const timeFormat = new Intl.DateTimeFormat("en-GB", {
@@ -111,4 +112,23 @@ export function downloadText(filename: string, text: string, type = "text/plain"
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+/** A page's title and the two lines that say what it's for (#82, sections.ts). */
+export function PageIntro({ id, children }: { id: SectionId; children?: ReactNode }) {
+  const s = section(id);
+  return (
+    <>
+      <h1 className="admin__title">{s.label}</h1>
+      {children}
+      <div className="intro">
+        <p>
+          <strong>What it is:</strong> {s.what}
+        </p>
+        <p>
+          <strong>What to do here:</strong> {s.todo}
+        </p>
+      </div>
+    </>
+  );
 }

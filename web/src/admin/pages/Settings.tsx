@@ -3,7 +3,7 @@ import { usePageTitle } from "../../pages/usePageTitle";
 import { AdminApiError } from "../api";
 import { useLoad, useSettingsSource } from "../source";
 import { EditError } from "../store";
-import { EditButton, Panel } from "../ui";
+import { EditButton, PageIntro, Panel } from "../ui";
 
 export function Settings() {
   usePageTitle("Settings · Admin");
@@ -43,7 +43,7 @@ export function Settings() {
   const settings = loaded.data;
   return (
     <>
-      <h1 className="admin__title">Settings</h1>
+      <PageIntro id="settings" />
       {!settings ? (
         <p className="muted" role="status">
           Loading…
@@ -59,8 +59,8 @@ export function Settings() {
             </p>
             <p className="muted small">
               Off, the chat widget still opens, but every question gets the fallback with your contact
-              details and no AI provider is called. Questions are still logged, but don't go to the
-              review queue. Use it if answers look wrong or the providers are down.
+              details and no AI provider is called. Questions are still logged, but don't go to To
+              review. Use it if answers look wrong or the providers are down.
             </p>
             <div className="actions">
               <EditButton

@@ -3,7 +3,7 @@ import { usePageTitle } from "../../pages/usePageTitle";
 import { Link } from "../../router";
 import { useLoad, useReviewSource, type QueueRow } from "../source";
 import type { ReviewList } from "../types";
-import { Confidence, Time } from "../ui";
+import { Confidence, PageIntro, Time } from "../ui";
 
 export const LISTS: { list: ReviewList; path: string; label: string; help: string }[] = [
   {
@@ -41,7 +41,7 @@ function why(row: QueueRow): string {
 }
 
 export function ReviewQueue({ list }: { list: ReviewList }) {
-  usePageTitle("Review queue · Admin");
+  usePageTitle("To review · Admin");
   const source = useReviewSource();
   const [page, setPage] = useState(1);
   const counts = useLoad(() => source.counts(), [source]);
@@ -51,7 +51,7 @@ export function ReviewQueue({ list }: { list: ReviewList }) {
 
   return (
     <>
-      <h1 className="admin__title">Review queue</h1>
+      <PageIntro id="review" />
       <nav aria-label="Review lists" className="tabs">
         {LISTS.map((l) => (
           <Link

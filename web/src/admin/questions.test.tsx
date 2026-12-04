@@ -90,7 +90,7 @@ describe("signed out, API with public read on (ADR-0011)", () => {
     await visit("/admin/questions");
     expect(screen.getByText(/View-only, real data\./)).toBeInTheDocument();
     await screen.findByText("Can I fly a drone at EBC?");
-    const items = within(screen.getByRole("list", { name: "Questions" })).getAllByRole("listitem");
+    const items = within(screen.getByRole("list", { name: "Asked questions" })).getAllByRole("listitem");
     const first = items.find((i) => i.textContent?.includes("drone"))!;
     expect(within(first).getByText("Fallback")).toBeInTheDocument();
     expect(first).toHaveTextContent("Draft kept for you (not shown): Drones need a permit");
