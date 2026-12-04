@@ -44,10 +44,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `PATCH /admin/groups/{id}` (#31): edit a group's canonical question (masked, re-embedded) and topic (trimmed, lower case; empty clears)
 - Admin web app: Insights page (7 / 30 / 90 days, every section, a note when the comparison outlasts log retention; sample numbers signed out) and topic editing on the group page (#31)
 - `POST /internal/cleanup` (#32, NFR-4), called daily by `scheduled.yml`: deletes questions older than `LOG_RETENTION_DAYS` (groups keep their counts and canonical question) and flags active verified answers past `review_by` for re-check (`review_date_passed`). `app/repo/cleanup.py` with Postgres + fake contract tests; `retention_cutoff` in `app/privacy.py`
+- Live data set `booking_terms` (#76): the booking deposit (`deposit_percent`) is live data, editable in admin, so the bot can answer deposit questions (SC-3 treats every percentage as live). `booking-policy.md` no longer states the figure; narrow `live_field_triggers` "how much deposit" and "deposit percentage"; eval case `deposit-percent`. Existing deployments: re-run `seed_live_data.py` and `ingest.py`
+- Cases created by approval are evaluated (#77): `--prepare` copies them from `DATABASE_URL` into the test database with their production ids (verified answer included, each checked against the seed live data first; failures are skipped and listed, cases no longer approved made inactive), and `--publish` sends their results back by id
 
 ### Changed
 - Live data seed loading (`app/livedata/seed.py`), document folder loading (`app/ingest/folder.py`) and the evaluation seed check (`load_eval_seed`) moved into `app/` so the scripts and the evaluation runner share them; seed files with invalid YAML now give a file error instead of a traceback
 - Recommended Groq model is now `openai/gpt-oss-120b`: with the `answer` tool it passes the tool round trip, while `qwen/qwen3.8-27b` often garbles tool names; `scripts/check_llm.py` offers the `answer` tool like the pipeline (#13)
+- README: architecture diagram (`docs/architecture.svg`), what's in the admin, how to run the evaluation, the web app in the quick start; demo video script (`docs/demo-video.md`); backlog boxes ticked for #1–#20, which had shipped (#33)
 
 ### Fixed
 - Groq `tool_use_failed` (the model called a tool that wasn't offered) is retried once like a 5xx instead of failing at once (#13)

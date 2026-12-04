@@ -164,6 +164,8 @@ def test_quoted_terms() -> None:
         "Can I pay in $?",
         "Do you have discounts for groups?",
         "When is the next departure?",
+        "How much deposit do I pay?",
+        "What is the deposit percentage?",
     ],
 )
 def test_live_question_triggers(question: str) -> None:
@@ -180,6 +182,8 @@ def test_live_question_triggers(question: str) -> None:
         "What are your office hours?",
         "Is it an ideal trek for beginners?",
         "Do I need a pricey sleeping bag?",
+        "Do I get the deposit back if I cancel 60 days before?",
+        "How do I pay the deposit?",
     ],
 )
 def test_live_question_false_positives(question: str) -> None:

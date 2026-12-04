@@ -16,7 +16,7 @@ from app.config import Settings
 from app.pipeline.answer import PipelineDeps
 from app.pipeline.generate import load_prompt
 from app.repo.documents import NewChunk, NewDocument
-from app.repo.eval_cases import EvalCaseDef
+from app.repo.eval_cases import ApprovedCase, EvalCaseDef
 from app.repo.eval_runs import StoredCase
 from app.repo.live_data import DatasetDef, FieldDef
 from app.repo.verified import NewVerifiedAnswer
@@ -320,7 +320,7 @@ async def test_publish_copies_the_finished_run() -> None:
         progress=str,
     )
     production = FakeEvalRunsRepo()  # e.g. production, with none of these cases yet
-    assert await publish(evaluation, production) == (True, 0)
+    assert await publish(evaluation, production) == (True, 4)
     run = await production.get_run(evaluation.run.id)
     assert run is not None
     assert run.totals == evaluation.totals and run.finished_at is not None
@@ -332,11 +332,11 @@ async def test_publish_copies_the_finished_run() -> None:
         ("d-verified", "correct"),
     ]
     assert next(r for r in stored if r.slug == "c-price").notes == evaluation.results[2].notes()
-    assert await publish(evaluation, production) == (False, 0)
+    assert await publish(evaluation, production) == (False, 4)
     assert len(production.result_rows[run.id]) == 4
 
 
-async def test_publish_leaves_out_cases_from_approval() -> None:
+async def test_publish_matches_cases_from_approval_by_id() -> None:
     repos, embedder = await world()
     evaluation = await evaluate(
         deps(repos, embedder, scripted_llm()),
@@ -344,11 +344,24 @@ async def test_publish_leaves_out_cases_from_approval() -> None:
         wall_clock=FixedClock(),
         progress=str,
     )
-    approved = dataclasses.replace(evaluation.cases[0], origin="verified_answer")
-    mixed = dataclasses.replace(evaluation, cases=[approved, *evaluation.cases[1:]])
+    first, second = evaluation.cases[0], evaluation.cases[1]
+    approved = [
+        dataclasses.replace(first, origin="verified_answer"),
+        dataclasses.replace(second, origin="verified_answer"),
+    ]
+    mixed = dataclasses.replace(evaluation, cases=[*approved, *evaluation.cases[2:]])
     production = FakeEvalRunsRepo()
-    assert await publish(mixed, production) == (True, 1)
-    assert "a-altitude" not in production.cases.ids
+    # Production still has the first case from approval (same id); the second is gone.
+    production.cases.approved[first.id] = (
+        ApprovedCase(first.id, first.case.question, "answer", (), "Q?", "A."),
+        uuid.uuid4(),
+        True,
+    )
+    assert await publish(mixed, production) == (True, 4)
+    stored = production.result_rows[mixed.run.id]
+    assert first.id in [r.case_id for r in stored]
+    assert len(stored) == 3  # the second was left out by production
+    assert first.case.slug not in production.cases.ids  # never added as a manual case
 
 
 async def test_no_matching_cases() -> None:
@@ -414,6 +427,7 @@ async def test_prepare_loads_the_seed() -> None:
     documents = {s.document.slug: s.document.id for s in await repos.documents.list_documents()}
     assert len(documents) == 13 and "booking-policy-2025-old" in documents
     assert [d.name for d in await repos.live_data.list_datasets()] == [
+        "booking_terms",
         "departures",
         "offers",
         "permit_fees",
@@ -428,7 +442,75 @@ async def test_prepare_loads_the_seed() -> None:
     cases = await repos.eval_runs.active_cases()
     assert len(cases) >= 60
     assert lines[:2] == ["migrations: 1 applied", "test database emptied (evaluation history kept)"]
-    assert lines[-1].startswith(f"eval cases: {len(cases)} added")
+    assert lines[-2].startswith(f"eval cases: {len(cases)} added")
+    assert lines[-1] == "cases from approval: not copied (DATABASE_URL not set)"
+
+
+def approved_case(question: str, template: str, **changes: object) -> ApprovedCase:
+    fields: dict[str, object] = {
+        "case_id": uuid.uuid4(),
+        "question": question,
+        "expected_outcome": "answer",
+        "live_checks": (),
+        "answer_question": question,
+        "answer_template": template,
+    }
+    fields.update(changes)
+    return ApprovedCase(**fields)  # type: ignore[arg-type]
+
+
+async def test_prepare_copies_cases_from_approval() -> None:
+    repos, embedder, steps, lines = FakeRepo(), FakeEmbedder(), Steps(), []
+    good = approved_case(
+        "Is the Poon Hill trek easy?",
+        "Yes, it is a gentle trek for beginners.",
+        related_documents=("poon-hill-trek", "deleted-doc"),
+    )
+    priced = approved_case(
+        "Langtang price?",
+        "It costs {trek_prices.price_usd:langtang|usd}.",
+        live_checks=({"dataset": "trek_prices", "key": "langtang", "field": "price_usd"},),
+    )
+    unknown = approved_case(
+        "Mustang price?",
+        "It costs {trek_prices.price_usd:mustang|usd}.",
+        live_checks=({"dataset": "trek_prices", "key": "mustang", "field": "price_usd"},),
+    )
+    gone = approved_case("Old?", "Old.")
+    repos.eval_cases.approved[gone.case_id] = (gone, uuid.uuid4(), True)  # copied last time
+
+    await prepare(
+        repos=repos,
+        embedder=embedder,
+        settings=settings(),
+        business=BUSINESS,
+        seed_folder=SEED,
+        docs_folder=DOCS,
+        migrate=steps.migrate,
+        reset=steps.reset,
+        progress=lines.append,
+        approved=[good, priced, unknown],
+    )
+    assert lines[-1] == "cases from approval: 2 copied, 1 skipped, 1 no longer approved"
+    assert any(
+        line.startswith("skipped a case from approval:") and "mustang" in line for line in lines
+    )
+    stored = {c.id: c for c in await repos.eval_runs.active_cases()}
+    assert good.case_id in stored and priced.case_id in stored
+    assert unknown.case_id not in stored and gone.case_id not in stored
+    assert stored[priced.case_id].origin == "verified_answer"
+    assert stored[priced.case_id].case.live_checks == priced.live_checks
+
+    _, verified_id, _ = repos.eval_cases.approved[good.case_id]
+    answer = repos.verified.answers[verified_id]
+    assert (answer.question, answer.approved_by, answer.status) == (
+        "Is the Poon Hill trek easy?",
+        "production",
+        "active",
+    )
+    documents = {s.document.slug: s.document.id for s in await repos.documents.list_documents()}
+    assert answer.related_document_ids == (documents["poon-hill-trek"],)  # unknown one dropped
+    assert repos.verified.embeddings[verified_id] == embedder.vector(good.answer_question)
 
 
 async def test_prepare_checks_everything_before_writing(tmp_path: Path) -> None:
