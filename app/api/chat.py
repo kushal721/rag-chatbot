@@ -9,12 +9,13 @@ import uuid
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from pydantic import BaseModel, field_validator
 
 from app.config import Settings
 from app.pipeline.answer import PipelineDeps, PipelineResult, answer_question
 from app.pipeline.fallback import MAX_SUGGESTIONS, ReplyType, suggestions
+from app.pipeline.logging import log_result, record_feedback
 from app.privacy import client_hash
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,23 @@ class ChatResponse(BaseModel):
         )
 
 
+class FeedbackRequest(BaseModel):
+    log_id: uuid.UUID
+    value: Literal[1, -1]  # 1 = 👍, -1 = 👎
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def _integer(cls, value: object) -> object:
+        # Literal alone accepts true and 1.0 as 1.
+        if type(value) is not int:
+            raise ValueError("value must be 1 or -1")
+        return value
+
+
+class FeedbackResponse(BaseModel):
+    ok: bool
+
+
 class SuggestionsResponse(BaseModel):
     questions: list[str]
 
@@ -86,24 +104,50 @@ def _client_hash(request: Request, settings: Settings) -> str | None:
 
 
 @router.post("/chat", response_model_exclude_none=True)
-async def chat(body: ChatRequest, request: Request) -> ChatResponse:
+async def chat(body: ChatRequest, request: Request, background: BackgroundTasks) -> ChatResponse:
     settings: Settings = request.app.state.settings
     message = body.message.strip()
     if not message:
         raise HTTPException(422, "message is empty")
     if len(message) > settings.max_question_chars:
         raise HTTPException(422, f"message is longer than {settings.max_question_chars} characters")
+    deps = _deps(request)
     result = await answer_question(
         message,
         session_id=str(body.session_id),
         client_hash=_client_hash(request, settings),
-        deps=_deps(request),
+        deps=deps,
+    )
+    # Step 7 runs after the reply is sent; it never raises.
+    background.add_task(
+        log_result,
+        result,
+        repos=deps.repos,
+        settings=settings,
+        entities=deps.business.entities,
     )
     logger.info(
         "chat answered",
         extra={"outcome": result.outcome, "latency_ms": result.latency_ms},
     )
     return ChatResponse.of(result)
+
+
+@router.post("/feedback")
+async def feedback(body: FeedbackRequest, request: Request) -> FeedbackResponse:
+    """One vote per answer, the last one wins. Unknown, expired and not-shown answers get the
+    same 404, so the reply says nothing about which log ids exist."""
+    state = request.app.state
+    if state.repos is None:
+        raise HTTPException(503, "Feedback is not available right now.")
+    try:
+        found = await record_feedback(body.log_id, body.value, repos=state.repos, clock=state.clock)
+    except Exception as exc:
+        logger.error("feedback failed", exc_info=True, extra={"error": type(exc).__name__})
+        raise HTTPException(503, "Feedback is not available right now.") from None
+    if not found:
+        raise HTTPException(404, "No recent answer to rate.")
+    return FeedbackResponse(ok=True)
 
 
 @router.get("/suggestions")

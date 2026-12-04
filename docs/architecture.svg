@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <title id="title">rag-chatbot architecture</title>
+  <desc id="desc">The React site and admin on Vercel call the FastAPI service on Render. The API answers through the pipeline (verified answers, hybrid retrieval, LLM, safety checks, confidence gate) using Supabase Postgres with pgvector, Gemini embeddings, a Groq or Gemini LLM and optionally a Google Sheet. GitHub Actions runs scheduled sheet sync, daily cleanup and the weekly evaluation against a separate test database.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#3c4a60"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #dde2e8; stroke-width: 1.5; }
+      .accent { fill: #fdf1ec; stroke: #b9461a; stroke-width: 1.5; }
+      .group { fill: #f7f5f0; stroke: #dde2e8; stroke-width: 1; }
+      .h { font-size: 15px; font-weight: 700; fill: #16233b; }
+      .t { font-size: 12.5px; fill: #3c4a60; }
+      .s { font-size: 11.5px; fill: #5a6678; }
+      .line { stroke: #3c4a60; stroke-width: 1.5; fill: none; marker-end: url(#arrow); }
+      .dash { stroke-dasharray: 5 4; }
+    </style>
+  </defs>
+
+  <rect width="960" height="540" fill="#ffffff"/>
+
+  <!-- Browser side -->
+  <rect class="group" x="20" y="20" width="230" height="500" rx="14"/>
+  <text class="s" x="36" y="44">Vercel · React + Vite + TypeScript</text>
+  <rect class="box" x="36" y="60" width="198" height="110" rx="10"/>
+  <text class="h" x="50" y="86">Business website</text>
+  <text class="t" x="50" y="108">Trek pages from the</text>
+  <text class="t" x="50" y="125">sample documents</text>
+  <text class="t" x="50" y="150">💬 chat widget, every page</text>
+  <rect class="box" x="36" y="190" width="198" height="150" rx="10"/>
+  <text class="h" x="50" y="216">Admin (/admin)</text>
+  <text class="t" x="50" y="238">Review queue · Verified</text>
+  <text class="t" x="50" y="255">answers · Live data ·</text>
+  <text class="t" x="50" y="272">Documents · Reports ·</text>
+  <text class="t" x="50" y="289">Insights · Settings</text>
+  <text class="s" x="50" y="318">Signed out: view-only demo</text>
+
+  <!-- API -->
+  <rect class="group" x="290" y="20" width="400" height="500" rx="14"/>
+  <text class="s" x="306" y="44">Render · FastAPI (Python 3.12)</text>
+  <rect class="box" x="306" y="60" width="368" height="44" rx="10"/>
+  <text class="t" x="320" y="87">POST /chat · /feedback · GET /suggestions · /admin/* · /internal/*</text>
+
+  <rect class="accent" x="306" y="122" width="368" height="250" rx="10"/>
+  <text class="h" x="320" y="148">Answer pipeline</text>
+  <text class="t" x="320" y="174">1  Mask emails/phones · rate limits</text>
+  <text class="t" x="320" y="196">2  Verified answer, strong match → fill live placeholders</text>
+  <text class="t" x="320" y="218">3  Hybrid search: vectors + full text (RRF)</text>
+  <text class="t" x="320" y="240">4  LLM with live-data tools → JSON + confidence</text>
+  <text class="t" x="320" y="262">5  Safety checks SC-1..SC-4 (only lower it)</text>
+  <text class="t" x="320" y="284">6  Confidence 100 → answer + sources</text>
+  <text class="t" x="320" y="306">    otherwise → fallback or clarifying question</text>
+  <text class="t" x="320" y="336">7  Hidden log → question groups (ask count)</text>
+  <text class="s" x="320" y="356">Drafts always saved for review</text>
+
+  <rect class="box" x="306" y="390" width="176" height="112" rx="10"/>
+  <text class="h" x="320" y="414">Reports</text>
+  <text class="t" x="320" y="436">Live report</text>
+  <text class="t" x="320" y="454">Insights</text>
+  <text class="t" x="320" y="472">Evaluation runs</text>
+  <rect class="box" x="498" y="390" width="176" height="112" rx="10"/>
+  <text class="h" x="512" y="414">Admin actions</text>
+  <text class="t" x="512" y="436">Approve → verified</text>
+  <text class="t" x="512" y="454">answer + eval case</text>
+  <text class="t" x="512" y="472">Edit live data · upload</text>
+
+  <!-- Services -->
+  <rect class="box" x="730" y="40" width="210" height="140" rx="10"/>
+  <text class="h" x="744" y="66">Supabase Postgres</text>
+  <text class="t" x="744" y="88">pgvector + full-text search</text>
+  <text class="t" x="744" y="108">documents · chunks · live</text>
+  <text class="t" x="744" y="125">facts · verified answers ·</text>
+  <text class="t" x="744" y="142">question log · groups ·</text>
+  <text class="t" x="744" y="159">review actions · eval runs</text>
+  <rect class="box" x="730" y="196" width="210" height="58" rx="10"/>
+  <text class="h" x="744" y="220">Gemini embeddings</text>
+  <text class="t" x="744" y="241">gemini-embedding-001</text>
+  <rect class="box" x="730" y="270" width="210" height="58" rx="10"/>
+  <text class="h" x="744" y="294">LLM</text>
+  <text class="t" x="744" y="315">Groq (default) · Gemini</text>
+  <rect class="box" x="730" y="344" width="210" height="58" rx="10"/>
+  <text class="h" x="744" y="368">Google Sheet</text>
+  <text class="t" x="744" y="389">optional live-data source</text>
+  <rect class="box" x="730" y="418" width="210" height="102" rx="10"/>
+  <text class="h" x="744" y="442">GitHub Actions</text>
+  <text class="t" x="744" y="464">CI · sheet sync (15 min)</text>
+  <text class="t" x="744" y="482">daily cleanup · weekly</text>
+  <text class="t" x="744" y="500">evaluation (test DB)</text>
+
+  <!-- Arrows -->
+  <path class="line" d="M234 115 H306"/>
+  <path class="line" d="M234 265 C270 265 270 82 306 82"/>
+  <path class="line" d="M674 110 H730"/>
+  <path class="line" d="M674 225 H730"/>
+  <path class="line" d="M674 299 H730"/>
+  <path class="line dash" d="M730 373 H712 V96 H674"/>
+  <path class="line dash" d="M730 469 H702 V88 H674"/>
+</svg>
