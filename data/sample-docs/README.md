@@ -25,7 +25,7 @@ Write these as Markdown files in this folder (issue #8). They are the demo knowl
 | `permits.md` | Which permits each trek needs and how we arrange them (no fees) |
 | `packing-list.md` | Packing by season, rental gear in Kathmandu |
 | `altitude-safety.md` | Acclimatisation, AMS symptoms, what guides do, evacuation and insurance requirement |
-| `booking-policy.md` | How to book, deposit %, payment methods, cancellation and refund rules, changing dates |
+| `booking-policy.md` | How to book, deposit (the percentage is live data: `booking_terms`), payment methods, cancellation and refund rules, changing dates |
 | `faq.md` | 20+ common questions: solo trekkers, age limits, wifi/charging, water, tipping, vegetarian food |
 | `about-us.md` | Company story, guides' training, office location, contact hours |
 | `booking-policy-2025-OLD.md` | An **outdated** version with different refund rules, `valid_until: 2025-12-31` — used by `outdated_trap` evaluation cases |

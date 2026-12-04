@@ -94,11 +94,7 @@ export function ReviewQueue({ list }: { list: ReviewList }) {
               {data.data.recheck.map((r) => (
                 <tr key={r.verified_answer_id}>
                   <td>
-                    {source.live ? (
-                      r.question // the verified answers page connects in #23
-                    ) : (
-                      <Link to={`/admin/verified/${r.verified_answer_id}`}>{r.question}</Link>
-                    )}
+                    <Link to={`/admin/verified/${r.verified_answer_id}`}>{r.question}</Link>
                   </td>
                   <td>{r.reason}</td>
                   <td>v{r.version}</td>

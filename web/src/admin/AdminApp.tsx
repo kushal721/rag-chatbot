@@ -8,9 +8,12 @@ import { business } from "../content/business";
 import { Link, useRouter } from "../router";
 import { Documents } from "./pages/Documents";
 import { GroupDetail } from "./pages/GroupDetail";
+import { Insights } from "./pages/Insights";
 import { LiveDataList, LiveDatasetPage } from "./pages/LiveData";
 import { Login } from "./pages/Login";
+import { EvalRun, EvalRuns, LiveReport } from "./pages/Reports";
 import { ReviewQueue } from "./pages/ReviewQueue";
+import { Settings } from "./pages/Settings";
 import { VerifiedDetail, VerifiedList } from "./pages/Verified";
 import { AdminSessionProvider, RETURN_KEY, useAdminSession } from "./session";
 import { AdminStoreProvider } from "./store";
@@ -20,6 +23,9 @@ const NAV = [
   { to: "/admin/verified", label: "Verified answers", match: /^\/admin\/verified/ },
   { to: "/admin/live", label: "Live data", match: /^\/admin\/live/ },
   { to: "/admin/documents", label: "Documents", match: /^\/admin\/documents/ },
+  { to: "/admin/reports", label: "Reports", match: /^\/admin\/reports/ },
+  { to: "/admin/insights", label: "Insights", match: /^\/admin\/insights/ },
+  { to: "/admin/settings", label: "Settings", match: /^\/admin\/settings/ },
 ];
 
 function route(path: string): ReactNode {
@@ -30,6 +36,12 @@ function route(path: string): ReactNode {
   if (p === "/admin/verified") return <VerifiedList />;
   if (p === "/admin/live") return <LiveDataList />;
   if (p === "/admin/documents") return <Documents />;
+  if (p === "/admin/settings") return <Settings />;
+  if (p === "/admin/reports") return <LiveReport />;
+  if (p === "/admin/insights") return <Insights />;
+  if (p === "/admin/reports/eval") return <EvalRuns />;
+  const run = /^\/admin\/reports\/eval\/([A-Za-z0-9_-]+)$/.exec(p);
+  if (run) return <EvalRun id={run[1]!} />;
   const m = /^\/admin\/(groups|verified|live)\/([A-Za-z0-9_-]+)$/.exec(p);
   if (m?.[1] === "groups") return <GroupDetail id={m[2]!} />;
   if (m?.[1] === "verified") return <VerifiedDetail id={m[2]!} />;
@@ -48,9 +60,7 @@ function ModeBanner() {
     return (
       <div className="mode mode--edit" role="status">
         <p>
-          <strong>Signed in.</strong> The review queue shows real questions and your
-          actions are saved. Verified answers, live data and documents still show sample data
-          until their APIs are connected (#23–#26); changes there stay in this tab.
+          <strong>Signed in.</strong> Everything here is real and your changes are saved.
         </p>
         <button type="button" className="button button--ghost button--small" onClick={signOut}>
           Sign out

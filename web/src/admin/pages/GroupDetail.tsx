@@ -73,12 +73,12 @@ export function GroupDetail({ id }: { id: string }) {
             <Time iso={group.last_asked} />
           </dd>
         </div>
-        {group.topic && (
-          <div>
-            <dt>Topic</dt>
-            <dd>{group.topic}</dd>
-          </div>
-        )}
+        <div>
+          <dt>Topic</dt>
+          <dd>
+            <TopicEditor key={group.topic ?? ""} group={group} onChange={loaded.reload} />
+          </dd>
+        </div>
       </dl>
       {group.admin_note && <p className="note">Note: {group.admin_note}</p>}
 
@@ -225,11 +225,7 @@ function Actions({ group, onChange }: { group: QuestionGroup; onChange: () => vo
     return (
       <Panel title="Approved">
         <p>This question now gets a verified answer, word for word.</p>
-        {source.live ? (
-          <p className="muted small">Manage it under Verified answers once that page is connected (#23).</p>
-        ) : (
-          <Link to={`/admin/verified/${group.verified_answer_id}`}>Open the verified answer</Link>
-        )}
+        <Link to={`/admin/verified/${group.verified_answer_id}`}>Open the verified answer</Link>
       </Panel>
     );
   }
@@ -315,5 +311,65 @@ function Actions({ group, onChange }: { group: QuestionGroup; onChange: () => vo
         </p>
       )}
     </Panel>
+  );
+}
+
+/** The group's topic, for Insights: shown, and editable when signed in. */
+function TopicEditor({ group, onChange }: { group: QuestionGroup; onChange: () => void }) {
+  const source = useReviewSource();
+  const [editing, setEditing] = useState(false);
+  const [topic, setTopic] = useState(group.topic ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    try {
+      await source.setTopic(group.id, topic);
+      setEditing(false);
+      setError(null);
+      onChange();
+    } catch (e) {
+      if (e instanceof EditError || e instanceof AdminApiError) setError(e.message);
+      else throw e;
+    }
+  };
+  if (!editing) {
+    return (
+      <>
+        {group.topic ?? <span className="muted">none</span>}{" "}
+        <EditButton className="link-button" onClick={() => setEditing(true)}>
+          {group.topic ? "Change" : "Add a topic"}
+        </EditButton>
+      </>
+    );
+  }
+  return (
+    <form
+      className="inline-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <label className="visually-hidden" htmlFor={`topic-${group.id}`}>
+        Topic
+      </label>
+      <input
+        id={`topic-${group.id}`}
+        value={topic}
+        maxLength={40}
+        placeholder="e.g. prices"
+        onChange={(e) => setTopic(e.target.value)}
+      />
+      <button type="submit" className="button button--primary button--small">
+        Save topic
+      </button>
+      <button type="button" className="button button--ghost button--small" onClick={() => setEditing(false)}>
+        Cancel
+      </button>
+      {error && (
+        <span className="form-error" role="alert">
+          {error}
+        </span>
+      )}
+    </form>
   );
 }

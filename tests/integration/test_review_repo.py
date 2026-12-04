@@ -15,12 +15,14 @@ from app.repo.db import create_pool
 from app.repo.question_groups import LatestAnswer, ReviewStatus
 from app.repo.question_log import NewLogEntry
 from app.repo.review import AlreadyApprovedError, NewEvalCase
-from app.repo.verified import NewVerifiedAnswer
+from app.repo.verified import NewVerifiedAnswer, NotActiveError, Revision
 from tests.fakes import KATHMANDU, FakeRepo
 
 NOW = datetime(2027, 1, 9, 10, 0, tzinfo=KATHMANDU)
 DIM = 768
 EvalCases = Callable[[], Awaitable[list[tuple[str, str, list[Any], uuid.UUID]]]]
+# (verified_answer_id, question, live_checks, active) per eval case
+EvalState = Callable[[], Awaitable[list[tuple[uuid.UUID, str, list[Any], bool]]]]
 
 
 def axis(i: int) -> list[float]:
@@ -162,7 +164,7 @@ class ReviewContract:
     async def test_approve(self, repos: Repos, eval_cases: EvalCases) -> None:
         group_id = await group(repos, "How much?", axis_i=7)
         await repos.question_groups.flag_thumbs_down(group_id)
-        await repos.review.mark_docs_missing(group_id, "note")
+        await repos.review.mark_docs_missing(group_id, "note", at=NOW)
 
         verified_id = await repos.review.approve(
             group_id,
@@ -174,6 +176,8 @@ class ReviewContract:
                 approved_by="admin",
             ),
             NewEvalCase("How much?", CASE.live_checks),
+            edited=True,
+            at=NOW,
         )
         assert verified_id is not None
         stored = await repos.verified.get(verified_id)
@@ -195,24 +199,26 @@ class ReviewContract:
         ]
 
         with pytest.raises(AlreadyApprovedError):
-            await repos.review.approve(group_id, answer(), CASE)
-        assert await repos.review.approve(uuid.uuid4(), answer(), CASE) is None
+            await repos.review.approve(group_id, answer(), CASE, edited=False, at=NOW)
+        assert (
+            await repos.review.approve(uuid.uuid4(), answer(), CASE, edited=False, at=NOW) is None
+        )
 
     async def test_out_of_scope(self, repos: Repos) -> None:
         group_id = await group(repos, "K2?")
         await repos.question_groups.flag_thumbs_down(group_id)
-        await repos.review.mark_docs_missing(group_id, "first")
-        assert await repos.review.mark_out_of_scope(group_id, None)
+        await repos.review.mark_docs_missing(group_id, "first", at=NOW)
+        assert await repos.review.mark_out_of_scope(group_id, None, at=NOW)
         g = await repos.question_groups.get(group_id)
         assert g is not None
         assert (g.review_status, g.admin_note, g.flags) == ("out_of_scope", None, ("docs_missing",))
-        assert not await repos.review.mark_out_of_scope(uuid.uuid4(), "x")
+        assert not await repos.review.mark_out_of_scope(uuid.uuid4(), "x", at=NOW)
 
     async def test_docs_missing(self, repos: Repos) -> None:
         group_id = await group(repos, "Drone?", status="no_action")
         await repos.question_groups.flag_thumbs_down(group_id)
-        assert await repos.review.mark_docs_missing(group_id, "Add a drone policy.")
-        assert await repos.review.mark_docs_missing(group_id, "Still missing.")
+        assert await repos.review.mark_docs_missing(group_id, "Add a drone policy.", at=NOW)
+        assert await repos.review.mark_docs_missing(group_id, "Still missing.", at=NOW)
         g = await repos.question_groups.get(group_id)
         assert g is not None
         assert (g.review_status, g.admin_note, g.flags) == (
@@ -220,7 +226,108 @@ class ReviewContract:
             "Still missing.",
             ("docs_missing",),
         )
-        assert not await repos.review.mark_docs_missing(uuid.uuid4(), "x")
+        assert not await repos.review.mark_docs_missing(uuid.uuid4(), "x", at=NOW)
+
+    # --- Verified answers management (#23) ---------------------------------------------------
+
+    async def _approved(self, repos: Repos, axis_i: int = 7) -> tuple[uuid.UUID, uuid.UUID]:
+        group_id = await group(repos, f"Q{axis_i}?", axis_i=axis_i)
+        verified_id = await repos.review.approve(
+            group_id,
+            NewVerifiedAnswer(
+                f"Q{axis_i}?", "Old.", (), review_by=date(2027, 6, 1), approved_by="admin"
+            ),
+            CASE,
+            edited=False,
+            at=NOW,
+        )
+        assert verified_id is not None
+        return group_id, verified_id
+
+    async def test_list_answers(self, repos: Repos) -> None:
+        _, a = await self._approved(repos, 1)
+        _, b = await self._approved(repos, 2)
+        await repos.verified.flag_recheck(a, "document_updated")
+        await repos.verified.revise(b, Revision("Q2?", "New.", None, None, []))
+
+        active, total = await repos.verified.list_answers("active", limit=10, offset=0)
+        assert total == 2
+        assert active[0].id == a  # needs re-check first
+        superseded, total = await repos.verified.list_answers("superseded", limit=10, offset=0)
+        assert ([x.id for x in superseded], total) == ([b], 1)
+        everything, total = await repos.verified.list_answers(None, limit=1, offset=0)
+        assert (len(everything), total) == (1, 3)
+        assert await repos.verified.list_answers("retired", limit=10, offset=0) == ([], 0)
+        assert await repos.verified.list_answers(None, limit=10, offset=10) == ([], 3)
+
+    async def test_revise(self, repos: Repos, eval_state: EvalState) -> None:
+        group_id, v1 = await self._approved(repos)
+        await repos.verified.flag_recheck(v1, "document_updated")
+        checks = [{"dataset": "trek_prices", "key": "abc", "field": "days"}]
+        v2 = await repos.verified.revise(
+            v1, Revision("Q7 reworded?", "New.", date(2027, 9, 1), None, checks, "admin")
+        )
+        assert (v2.version, v2.status, v2.supersedes_id, v2.group_id) == (2, "active", v1, group_id)
+        assert (v2.question, v2.answer_template, v2.review_by) == (
+            "Q7 reworded?",
+            "New.",
+            date(2027, 9, 1),
+        )
+        assert not v2.needs_recheck
+        old = await repos.verified.get(v1)
+        assert old is not None
+        assert (old.status, old.answer_template) == ("superseded", "Old.")
+        # Embedding kept: still found by the group's question vector.
+        [match] = await repos.verified.search(axis(7), today=date(2027, 1, 9), limit=1)
+        assert match.answer.id == v2.id
+        g = await repos.question_groups.get(group_id)
+        assert g is not None and g.verified_answer_id == v2.id
+        assert await eval_state() == [(v2.id, "Q7 reworded?", checks, True)]
+        with pytest.raises(NotActiveError):
+            await repos.verified.revise(v1, Revision("x", "y", None, None, []))
+
+    async def test_revise_with_a_new_embedding(self, repos: Repos) -> None:
+        _, v1 = await self._approved(repos)
+        v2 = await repos.verified.revise(v1, Revision("Other?", "A.", None, axis(9), []))
+        [match] = await repos.verified.search(axis(9), today=date(2027, 1, 9), limit=1)
+        assert match.answer.id == v2.id
+        assert match.similarity == pytest.approx(1.0)
+
+    async def test_retire(self, repos: Repos, eval_state: EvalState) -> None:
+        group_id, v1 = await self._approved(repos)
+        retired = await repos.verified.retire(v1)
+        assert retired.status == "retired"
+        g = await repos.question_groups.get(group_id)
+        assert g is not None and g.review_status == "needs_review"
+        assert [active for *_, active in await eval_state()] == [False]
+        assert await repos.verified.search(axis(7), today=date(2027, 1, 9), limit=1) == []
+        with pytest.raises(NotActiveError):
+            await repos.verified.retire(v1)
+        with pytest.raises(NotActiveError):
+            await repos.verified.retire(uuid.uuid4())
+
+    async def test_retire_leaves_other_statuses(self, repos: Repos) -> None:
+        group_id, v1 = await self._approved(repos)
+        await repos.review.mark_out_of_scope(group_id, None, at=NOW)
+        await repos.verified.retire(v1)
+        g = await repos.question_groups.get(group_id)
+        assert g is not None and g.review_status == "out_of_scope"
+
+    async def test_mark_rechecked(self, repos: Repos) -> None:
+        _, v1 = await self._approved(repos)
+        await repos.verified.flag_recheck(v1, "missing_live_field")
+        done = await repos.verified.mark_rechecked(v1, review_by=date(2027, 12, 1))
+        assert (done.needs_recheck, done.recheck_reason, done.review_by, done.version) == (
+            False,
+            None,
+            date(2027, 12, 1),
+            1,
+        )
+        cleared = await repos.verified.mark_rechecked(v1, review_by=None)
+        assert cleared.review_by is None
+        await repos.verified.retire(v1)
+        with pytest.raises(NotActiveError):
+            await repos.verified.mark_rechecked(v1, review_by=None)
 
 
 class TestFakeReviewRepo(ReviewContract):
@@ -236,8 +343,18 @@ class TestFakeReviewRepo(ReviewContract):
     def eval_cases(self, fake: FakeRepo) -> EvalCases:
         async def read() -> list[tuple[str, str, list[Any], uuid.UUID]]:
             return [
-                (c.question, c.category, [dict(x) for x in c.live_checks], v)
-                for c, v in fake.review.eval_cases
+                (c.question, c.category, c.live_checks, c.verified_answer_id)
+                for c in fake.review.eval_cases
+            ]
+
+        return read
+
+    @pytest.fixture
+    def eval_state(self, fake: FakeRepo) -> EvalState:
+        async def read() -> list[tuple[uuid.UUID, str, list[Any], bool]]:
+            return [
+                (c.verified_answer_id, c.question, c.live_checks, c.active)
+                for c in fake.review.eval_cases
             ]
 
         return read
@@ -273,6 +390,20 @@ class TestPgReviewRepo(ReviewContract):
             return [
                 (r["question"], r["category"], r["live_checks"], r["verified_answer_id"])
                 for r in rows
+            ]
+
+        return read
+
+    @pytest.fixture
+    def eval_state(self, db: AsyncConnection[DictRow]) -> EvalState:
+        async def read() -> list[tuple[uuid.UUID, str, list[Any], bool]]:
+            cur = await db.execute(
+                "select verified_answer_id, question, live_checks, active"
+                " from eval_cases order by created_at"
+            )
+            return [
+                (r["verified_answer_id"], r["question"], r["live_checks"], r["active"])
+                for r in await cur.fetchall()
             ]
 
         return read
