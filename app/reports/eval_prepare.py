@@ -4,10 +4,14 @@ Checks every input first, then migrates, empties the test database except schema
 and the evaluation tables, ingests the sample documents, seeds live data and the verified
 answers (embedding each question), and upserts the cases. The same code as the `scripts/`
 commands. Only ever called with the test database (eval_runner.evaluation_database_url).
+
+Cases created by approval in production (`approved`, read by the runner) are copied in with
+their verified answers and the same case ids, so their results can be published (#77). One
+that can't run on the seed data is skipped and reported.
 """
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 
 from app.business import BusinessConfig
@@ -17,12 +21,19 @@ from app.ingest.folder import load_documents
 from app.ingest.index import ingest_document
 from app.livedata.seed import apply_seed, load_seed
 from app.repo import Repos
+from app.repo.eval_cases import ApprovedCase
 from app.repo.verified import NewVerifiedAnswer
-from app.reports.eval_cases import EvalFileError, load_eval_seed
+from app.reports.eval_cases import (
+    EvalFileError,
+    approved_problems,
+    load_eval_seed,
+    seed_snapshot,
+)
 
 logger = logging.getLogger(__name__)
 
 APPROVED_BY = "seed"
+APPROVED_IN_PRODUCTION = "production"
 
 
 class PrepareError(Exception):
@@ -41,7 +52,10 @@ async def prepare(
     migrate: Callable[[], Awaitable[list[str]]],
     reset: Callable[[], Awaitable[None]],
     progress: Callable[[str], None],
+    approved: Sequence[ApprovedCase] | None = None,
 ) -> None:
+    """`approved` None: production wasn't read (no DATABASE_URL); the copies already in the
+    test database stay as they are, inactive cases included."""
     try:
         sets = load_seed(seed_folder)
         cases, answers = load_eval_seed(seed_folder, sets, business.entities)
@@ -87,4 +101,38 @@ async def prepare(
     progress(
         f"eval cases: {counts.added} added, {counts.changed} changed, "
         f"{counts.unchanged} unchanged, {counts.retired} retired"
+    )
+
+    if approved is None:
+        progress("cases from approval: not copied (DATABASE_URL not set)")
+        return
+    snapshot = seed_snapshot(sets)
+    definitions = {s.definition.name: s.definition for s in sets}
+    usable: list[ApprovedCase] = []
+    for case in approved:
+        problems = approved_problems(case, snapshot, business.entities, definitions)
+        if problems:
+            progress(f"skipped a case from approval: {'; '.join(problems)}")
+        else:
+            usable.append(case)
+    vectors = await embedder.embed([c.answer_question for c in usable], "query") if usable else []
+    items = []
+    for case, vector in zip(usable, vectors, strict=True):
+        created = await repos.verified.create(
+            NewVerifiedAnswer(
+                question=case.answer_question,
+                answer_template=case.answer_template,
+                embedding=vector,
+                related_document_ids=tuple(
+                    documents[d] for d in case.related_documents if d in documents
+                ),
+                review_by=case.review_by,
+                approved_by=APPROVED_IN_PRODUCTION,
+            )
+        )
+        items.append((case, created.id))
+    imported, deactivated = await repos.eval_cases.import_approved(items)
+    progress(
+        f"cases from approval: {imported} copied, {len(approved) - imported} skipped, "
+        f"{deactivated} no longer approved"
     )

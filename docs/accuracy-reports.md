@@ -62,11 +62,12 @@ Writing cases:
 
 #### Test database
 
-The runner only runs against `TEST_DATABASE_URL`. It **refuses to start** if that's unset, or equal to `DATABASE_URL` when that's also set (e.g. a local `.env`). Evaluation questions can never reach the production log, groups or review queue: the only use of `DATABASE_URL` is `--publish` (below), after the run. With `--prepare` (always used in `eval.yml`) it:
+The runner only runs against `TEST_DATABASE_URL`. It **refuses to start** if that's unset, or equal to `DATABASE_URL` when that's also set (e.g. a local `.env`). Evaluation questions can never reach the production log, groups or review queue: `DATABASE_URL` is used twice, both read-only for the questions: `--prepare` reads the cases created by approval from it before the run, and `--publish` (below) writes the finished run after it. With `--prepare` (always used in `eval.yml`) it:
 
 1. Applies migrations.
 2. Empties every table except `schema_migrations`, `eval_cases`, `eval_runs` and `eval_results`. Run history is kept so "change vs previous run" still works.
 3. Ingests `data/sample-docs`, seeds live data from `data/seed/*.csv`, seeds verified answers from `data/seed/verified_answers.yaml` (needed for the `verified` category) and upserts `eval_cases` by `slug`.
+4. Copies the **cases created by approval** (FR-19) from `DATABASE_URL`: every active `verified_answer` case whose verified answer is still active, with that answer's question, template, review date and related documents (by slug; a document the test database doesn't have is dropped). Each is checked first like a seeded one (its `live_checks` and template against the seed live data); a case that fails is skipped and named in the progress output, never a reason to stop. The answer is created as a verified answer in the test database and the case is upserted with its **production id**, so its results keep one history and can be published. A case no longer approved in production is made inactive, keeping its results. Without `DATABASE_URL` this step is skipped (`not copied`).
 
 It uses the same code as the `scripts/` commands. Only one evaluation runs at a time (workflow `concurrency`).
 
@@ -116,7 +117,7 @@ Questions are answered by the same `answer_question` as `POST /chat` but are **n
 
 #### Publishing
 
-Runs live in the test database, which the server doesn't read. With `--publish` (set in `eval.yml` when the `DATABASE_URL` secret exists), the finished run is copied to the production database in one transaction: the `eval_runs` row (same id, totals, settings) and one `eval_results` row per case. Cases are matched by `slug`, and a case production doesn't have yet is added as a manual case. Nothing else is read or changed there. Results of cases from approval (no slug) are left out, since their ids only exist in the test database. Publishing the same run again does nothing. Admin reads runs with `GET /admin/reports/eval` (`docs/api.md`).
+Runs live in the test database, which the server doesn't read. With `--publish` (set in `eval.yml` when the `DATABASE_URL` secret exists), the finished run is copied to the production database in one transaction: the `eval_runs` row (same id, totals, settings) and one `eval_results` row per case. Cases are matched by `slug`, and a case production doesn't have yet is added as a manual case. Nothing else is read or changed there. Results of cases from approval (no slug) are matched by id, which `--prepare` copied from production; one production no longer has is left out. Publishing the same run again does nothing. Admin reads runs with `GET /admin/reports/eval` (`docs/api.md`).
 
 Optional `--judge` flag: an LLM judge adds a note on semantic correctness for human review. It never changes the rule-based verdict.
 

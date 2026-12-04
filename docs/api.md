@@ -101,6 +101,6 @@ Template validation error (`answer-pipeline.md` §6):
 | Path | Called by | Does |
 |---|---|---|
 | `POST /internal/sync-sheets` | `scheduled.yml` every 15 min | Sync all sheet-linked data sets → `{datasets: [{name, status, added, changed, removed, skipped}], ok, partial, failed}`; one data set failing doesn't stop the others. `Authorization: Bearer CRON_SECRET` (`401` otherwise; `503` when CRON_SECRET isn't set) |
-| `POST /internal/cleanup` | `scheduled.yml` daily | Delete `question_log` rows older than `LOG_RETENTION_DAYS` (groups keep counts and canonical text); flag verified answers past `review_by` |
+| `POST /internal/cleanup` | `scheduled.yml` daily | Delete `question_log` rows older than `LOG_RETENTION_DAYS` (groups keep counts and canonical text; their latest answer link is cleared); flag active verified answers whose `review_by` is before today (business time zone) with `needs_recheck`, reason `review_date_passed` (answers already flagged keep their reason) → `{cutoff, deleted_logs, flagged_verified}`. Safe to run again. Same auth as above |
 
 The evaluation runs as a script (`python -m app.reports.eval_runner`) in GitHub Actions or locally, not via HTTP (it takes minutes); `--publish` makes its runs visible to the endpoints above.
