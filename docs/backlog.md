@@ -176,7 +176,9 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #31 feat: business insights
 `type:feature` `area:reports` `priority:should` · FR-21
-- [ ] Top questions + trend, unmet demand, topics, busiest hours, weekly fallback rate; admin UI page
+- [x] Top questions + trend, unmet demand, topics, busiest hours, weekly fallback rate; admin UI page
+- [x] Admin-set topics (`PATCH /admin/groups/{id}`)
+- [ ] LLM topic suggestions (needs a job and prompt spec)
 
 ### #32 feat: retention cleanup and re-check flags
 `type:feature` `area:admin` `priority:must` · NFR-4

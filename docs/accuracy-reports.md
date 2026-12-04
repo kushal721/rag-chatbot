@@ -193,3 +193,12 @@ Admin → Insights (`reports/insights.py`):
 - **Trend:** weekly questions per topic
 - **Busiest hours** (Asia/Kathmandu)
 - **Improvement over time:** weekly fallback rate (should fall as answers are approved)
+
+Details (`GET /admin/insights?days=30`):
+
+- **Window:** the last `days` whole days in `BUSINESS_TIMEZONE` (today included), compared with the `days` before for trends: *new* (none before), *up*, *down*, *same*. Questions older than `LOG_RETENTION_DAYS` are deleted, so with `2 × days` above it the comparison is incomplete (the page says so). All-time counts come from the groups and survive retention.
+- **Top questions:** top 10 groups of all time by ask count, and top 10 by questions in the window.
+- **Unmet demand:** top 20 groups marked out of scope or flagged docs missing, by ask count, with the admin's note.
+- **Topics** are set by the admin on the group page (`PATCH /admin/groups/{id}`), stored trimmed and lower case. Groups without a topic are counted together. LLM topic suggestions are not built yet: they need a job and a prompt that aren't specified.
+- **Weeks** start on Monday; the first and last may be partial. The fallback rate is fallback replies out of the questions that reached the bot (rate-limited ones left out).
+- **Busiest hours:** questions per hour of the day in the window.

@@ -10,7 +10,8 @@ import hashlib
 import math
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
@@ -810,6 +811,24 @@ class FakeQuestionGroupsRepo:
     async def get(self, group_id: uuid.UUID) -> QuestionGroup | None:
         return self.groups.get(group_id)
 
+    async def edit(
+        self,
+        group_id: uuid.UUID,
+        *,
+        canonical_question: str,
+        embedding: Sequence[float] | None,
+        topic: str | None,
+    ) -> QuestionGroup | None:
+        g = self.groups.get(group_id)
+        if g is None:
+            return None
+        self.groups[group_id] = dataclasses.replace(
+            g, canonical_question=canonical_question, topic=topic
+        )
+        if embedding is not None:
+            self.embeddings[group_id] = list(embedding)
+        return self.groups[group_id]
+
     async def flag_thumbs_down(self, group_id: uuid.UUID) -> None:
         g = self.groups.get(group_id)
         if g is None:
@@ -1039,8 +1058,36 @@ class FakeReportsRepo:
 
     def _group_row(self, g: QuestionGroup) -> GroupRow:
         return GroupRow(
-            g.id, g.canonical_question, g.ask_count, g.last_asked, g.review_status, tuple(g.flags)
+            g.id,
+            g.canonical_question,
+            g.ask_count,
+            g.last_asked,
+            g.review_status,
+            tuple(g.flags),
+            g.topic,
+            g.admin_note,
         )
+
+    def _most_asked(self, groups: Iterable[QuestionGroup]) -> list[QuestionGroup]:
+        chosen = sorted(groups, key=lambda g: str(g.id))
+        chosen.sort(key=lambda g: (g.ask_count, g.last_asked), reverse=True)
+        return chosen
+
+    async def top_groups(self, limit: int) -> list[GroupRow]:
+        return [self._group_row(g) for g in self._most_asked(self.groups_repo.groups.values())][
+            :limit
+        ]
+
+    async def unmet_demand(self, limit: int) -> list[GroupRow]:
+        unmet = [
+            g
+            for g in self.groups_repo.groups.values()
+            if g.review_status == "out_of_scope" or "docs_missing" in g.flags
+        ]
+        return [self._group_row(g) for g in self._most_asked(unmet)][:limit]
+
+    async def topic_counts(self) -> dict[str | None, int]:
+        return dict(Counter(g.topic for g in self.groups_repo.groups.values()))
 
     async def groups(self, ids: Sequence[uuid.UUID]) -> list[GroupRow]:
         return [self._group_row(g) for g in self.groups_repo.groups.values() if g.id in ids]

@@ -4,6 +4,7 @@
  * demo (ADR-0010) and small formatting helpers.
  */
 import { demoGroups } from "./demo";
+import type { QuestionGroup } from "./types";
 
 export interface Share {
   name: string;
@@ -303,5 +304,142 @@ export function demoEvalDetail(id: string): EvalRunDetail | null {
         notes: null,
       },
     ],
+  };
+}
+
+// --- Business insights (#31): GET /admin/insights ---------------------------------------------
+
+export type Trend = "new" | "up" | "down" | "same";
+
+export interface TopQuestion {
+  group_id: string;
+  question: string;
+  topic: string | null;
+  review_status: string;
+  ask_count: number;
+  recent: number;
+  previous: number;
+  trend: Trend;
+}
+
+export interface InsightsOut {
+  generated_at: string;
+  timezone: string;
+  days: number;
+  start: string;
+  end: string;
+  log_retention_days: number;
+  top_all_time: TopQuestion[];
+  top_recent: TopQuestion[];
+  unmet_demand: {
+    group_id: string;
+    question: string;
+    kind: "out_of_scope" | "docs_missing";
+    note: string | null;
+    ask_count: number;
+    recent: number;
+  }[];
+  topics: { topic: string | null; groups: number; questions: number; previous: number; trend: Trend }[];
+  weeks: {
+    week_start: string;
+    questions: number;
+    fallback: number;
+    fallback_rate: number | null;
+    by_topic: { topic: string | null; questions: number }[];
+  }[];
+  busiest_hours: { hour: number; questions: number }[];
+}
+
+/** Sample unmet demand in the demo: not real groups, so the page shows them without links. */
+export const SAMPLE_PREFIX = "sample-";
+
+const DEMO_HOURS = [0, 0, 0, 0, 1, 2, 4, 7, 9, 11, 12, 10, 8, 9, 10, 12, 14, 15, 13, 11, 8, 5, 3, 1];
+
+function demoTrend(recent: number, previous: number): Trend {
+  if (previous === 0 && recent > 0) return "new";
+  return recent > previous ? "up" : recent < previous ? "down" : "same";
+}
+
+/** Insights for the demo, built from its question groups; the numbers are made up. */
+export function demoInsights(groups: QuestionGroup[], days: number, now: string, timeZone: string): InsightsOut {
+  const recent = (g: QuestionGroup) => Math.ceil(g.ask_count / 2);
+  const previous = (g: QuestionGroup) => Math.floor(g.ask_count / 3);
+  const top = (g: QuestionGroup): TopQuestion => ({
+    group_id: g.id,
+    question: g.canonical_question,
+    topic: g.topic,
+    review_status: g.review_status,
+    ask_count: g.ask_count,
+    recent: recent(g),
+    previous: previous(g),
+    trend: demoTrend(recent(g), previous(g)),
+  });
+  const byAsks = [...groups].sort((a, b) => b.ask_count - a.ask_count);
+  const topics = new Map<string | null, { groups: number; questions: number; previous: number }>();
+  for (const g of groups) {
+    const t = topics.get(g.topic) ?? { groups: 0, questions: 0, previous: 0 };
+    topics.set(g.topic, { groups: t.groups + 1, questions: t.questions + recent(g), previous: t.previous + previous(g) });
+  }
+  const today = businessDay(now, timeZone);
+  const start = addDays(today, -(days - 1));
+  const monday = (day: string) => addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
+  const weeks: InsightsOut["weeks"] = [];
+  for (let w = monday(start), i = 0; w <= today; w = addDays(w, 7), i++) {
+    const questions = 30 + ((i * 7) % 11);
+    const fallback = Math.max(2, 12 - i * 2);
+    weeks.push({
+      week_start: w,
+      questions,
+      fallback,
+      fallback_rate: Math.round((fallback / questions) * 10000) / 10000,
+      by_topic: [
+        { topic: "prices", questions: Math.round(questions * 0.3) },
+        { topic: "treks", questions: Math.round(questions * 0.25) },
+        { topic: "seasons", questions: Math.round(questions * 0.2) },
+      ],
+    });
+  }
+  return {
+    generated_at: now,
+    timezone: timeZone,
+    days,
+    start: `${start}T00:00:00`,
+    end: `${addDays(today, 1)}T00:00:00`,
+    log_retention_days: 90,
+    top_all_time: byAsks.slice(0, 10).map(top),
+    top_recent: [...byAsks].sort((a, b) => recent(b) - recent(a)).slice(0, 10).map(top),
+    unmet_demand: [
+      ...groups
+        .filter((g) => g.review_status === "out_of_scope" || g.flags.includes("docs_missing"))
+        .map((g) => ({
+          group_id: g.id,
+          question: g.canonical_question,
+          kind: g.review_status === "out_of_scope" ? ("out_of_scope" as const) : ("docs_missing" as const),
+          note: g.admin_note,
+          ask_count: g.ask_count,
+          recent: recent(g),
+        })),
+      {
+        group_id: `${SAMPLE_PREFIX}mustang`,
+        question: "Do you run treks in Upper Mustang?",
+        kind: "out_of_scope" as const,
+        note: "Not offered yet",
+        ask_count: 41,
+        recent: 9,
+      },
+      {
+        group_id: `${SAMPLE_PREFIX}vegan`,
+        question: "Are vegan meals available on the trek?",
+        kind: "docs_missing" as const,
+        note: "Add meals to the FAQ",
+        ask_count: 6,
+        recent: 2,
+      },
+    ].sort((a, b) => b.ask_count - a.ask_count),
+    topics: [...topics.entries()]
+      .map(([topic, t]) => ({ topic, ...t, trend: demoTrend(t.questions, t.previous) }))
+      .sort((a, b) => b.questions - a.questions || (a.topic ?? "~").localeCompare(b.topic ?? "~")),
+    weeks,
+    busiest_hours: DEMO_HOURS.map((questions, hour) => ({ hour, questions })),
   };
 }
