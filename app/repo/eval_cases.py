@@ -1,11 +1,15 @@
 """Hand-written evaluation cases in `eval_cases` (origin `manual`), upserted by slug.
 
 Cases created by approving a verified answer (origin `verified_answer`) are written by
-`repo/review.py` and have no slug; seeding never touches them.
+`repo/review.py` and have no slug; seeding never touches them. The evaluation's `--prepare`
+reads them from production (`approved_cases`) and copies them into the test database with
+the same ids (`import_approved`, #77).
 """
 
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Literal, Protocol
 
 from psycopg import AsyncConnection
@@ -36,6 +40,20 @@ class SeedCounts:
     retired: int = 0  # manual cases no longer in the file: kept, with their runs, but inactive
 
 
+@dataclass(frozen=True)
+class ApprovedCase:
+    """An active case from approval with its active verified answer (read from production)."""
+
+    case_id: uuid.UUID
+    question: str
+    expected_outcome: ExpectedOutcome
+    live_checks: tuple[Mapping[str, str], ...]
+    answer_question: str
+    answer_template: str
+    review_by: date | None = None
+    related_documents: tuple[str, ...] = ()  # document slugs
+
+
 class EvalCasesRepo(Protocol):
     async def seed_manual(self, cases: Sequence[EvalCaseDef]) -> SeedCounts:
         """Make the active manual cases exactly `cases` (unique slugs), in one transaction."""
@@ -43,6 +61,18 @@ class EvalCasesRepo(Protocol):
 
     async def manual_cases(self) -> list[tuple[EvalCaseDef, bool]]:
         """Every manual case with its `active` flag, by slug."""
+        ...
+
+    async def approved_cases(self) -> list[ApprovedCase]:
+        """Active cases from approval whose verified answer is active, oldest first."""
+        ...
+
+    async def import_approved(
+        self, items: Sequence[tuple[ApprovedCase, uuid.UUID]]
+    ) -> tuple[int, int]:
+        """Make the active cases from approval exactly `items` (case, the id of its verified
+        answer here), keeping each case's id, in one transaction. Returns (imported,
+        deactivated)."""
         ...
 
 
@@ -130,3 +160,66 @@ class PgEvalCasesRepo:
             cur = await conn.execute(_SELECT + " order by slug")
             rows = await cur.fetchall()
         return [(_from_row(row), row["active"]) for row in rows]
+
+    async def approved_cases(self) -> list[ApprovedCase]:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                select c.id, c.question, c.expected_outcome, c.live_checks,
+                       v.question as answer_question, v.answer_template, v.review_by,
+                       array(select distinct d.slug from documents d
+                             where d.id = any(v.related_document_ids)
+                             order by d.slug) as related
+                from eval_cases c join verified_answers v on v.id = c.verified_answer_id
+                where c.origin = 'verified_answer' and c.active and v.status = 'active'
+                order by c.created_at, c.id
+                """
+            )
+            rows = await cur.fetchall()
+        return [
+            ApprovedCase(
+                case_id=row["id"],
+                question=row["question"],
+                expected_outcome=row["expected_outcome"],
+                live_checks=tuple(dict(c) for c in row["live_checks"]),
+                answer_question=row["answer_question"],
+                answer_template=row["answer_template"],
+                review_by=row["review_by"],
+                related_documents=tuple(row["related"]),
+            )
+            for row in rows
+        ]
+
+    async def import_approved(
+        self, items: Sequence[tuple[ApprovedCase, uuid.UUID]]
+    ) -> tuple[int, int]:
+        async with self._pool.connection() as conn, conn.transaction():
+            for case, verified_id in items:
+                await conn.execute(
+                    """
+                    insert into eval_cases
+                      (id, question, category, expected_outcome, live_checks, origin,
+                       verified_answer_id, active)
+                    values (%s, %s, 'verified', %s, %s, 'verified_answer', %s, true)
+                    on conflict (id) do update set
+                      question = excluded.question, expected_outcome = excluded.expected_outcome,
+                      live_checks = excluded.live_checks,
+                      verified_answer_id = excluded.verified_answer_id, active = true
+                    """,
+                    (
+                        case.case_id,
+                        case.question,
+                        case.expected_outcome,
+                        Jsonb([dict(c) for c in case.live_checks]),
+                        verified_id,
+                    ),
+                )
+            cur = await conn.execute(
+                """
+                update eval_cases set active = false
+                where origin = 'verified_answer' and active and not (id = any(%s))
+                """,
+                ([c.case_id for c, _ in items],),
+            )
+            deactivated = cur.rowcount
+        return len(items), deactivated

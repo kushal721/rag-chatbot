@@ -71,7 +71,7 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 ### #12 feat: live data service, seed and LLM tools
 `type:feature` `area:livedata` `priority:must` · FR-7, `live-data.md`
 - [x] Data sets with typed fields; rows; history; staleness
-- [x] `scripts/seed_live_data.py data/seed` creates the 4 demo data sets
+- [x] `scripts/seed_live_data.py data/seed` creates the demo data sets (4, then `booking_terms` in #76)
 - [x] Tools `list_live_datasets`, `get_live_facts` returning `L#` sources; tests
 
 ### #13 feat: generation step
@@ -168,6 +168,7 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 - [x] Saves `eval_runs`/`eval_results`; writes `reports/eval-YYYY-MM-DD.md`; `eval.yml` (manual + weekly)
 - [x] Uses only `TEST_DATABASE_URL` (refuses otherwise); `--prepare` migrates, wipes and reseeds per `accuracy-reports.md` "Test database"
 - [x] Admin endpoints to list/view runs (runs published from the test database with `--publish`)
+- [x] Cases created by approval copied from production by `--prepare` and published back by id (#77)
 
 ### #30 feat: live reports
 `type:feature` `area:reports` `priority:must` · FR-20
