@@ -357,6 +357,21 @@ async def test_verified_context_source_counts_as_relevant(world: World) -> None:
 # --- Limits and errors ----------------------------------------------------------------------
 
 
+async def test_bot_switched_off_gives_fallback_without_providers(world: World) -> None:
+    await world.repos.settings.set("bot_enabled", False)
+    llm = FakeLLM(answer_json())
+    result = await world.ask("How high is Annapurna Base Camp?", llm=llm)
+    assert (result.outcome, result.reply.type) == ("fallback", "fallback")
+    assert result.fallback_reason == "bot_disabled"
+    assert "WhatsApp" in result.reply.message  # the contact line
+    assert result.reply.related_questions == ()
+    assert result.embedding is None  # so it joins no group
+    assert (world.embedder.calls, llm.calls) == ([], [])
+
+    await world.repos.settings.set("bot_enabled", True)
+    assert (await world.ask("How high is Annapurna Base Camp?")).fallback_reason != "bot_disabled"
+
+
 async def test_session_limit_gives_limit_reply_without_embedding(world: World) -> None:
     limit = world.settings.max_questions_per_session_per_day
     for _ in range(limit):

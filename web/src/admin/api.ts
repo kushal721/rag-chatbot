@@ -61,6 +61,20 @@ export async function adminFetch<T>(token: string, path: string, init: RequestIn
   throw new AdminApiError(response.status, detail(body, response.status), body);
 }
 
+/** A GET whose body is text (CSV export). */
+export async function adminFetchText(token: string, path: string): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  } catch {
+    throw new AdminApiError(0, "Can't reach the server. Is the API running?");
+  }
+  if (response.ok) return response.text();
+  const body: unknown = await response.json().catch(() => null);
+  if (response.status === 401) throw new AdminApiError(401, "Your session has expired. Sign in again.");
+  throw new AdminApiError(response.status, detail(body, response.status), body);
+}
+
 // --- Shapes of the API responses --------------------------------------------------------------
 
 export interface QueueItemOut {
@@ -214,4 +228,83 @@ export interface UploadOut {
 export interface RetireDocumentOut {
   rechecked: number;
   document: DocumentOut;
+}
+
+// --- Live data (#25) --------------------------------------------------------------------------
+
+type LiveValue = string | number;
+
+export interface LiveDatasetOut {
+  name: string;
+  title: string;
+  description: string | null;
+  key_field: string;
+  fields: { name: string; type: "text" | "int" | "number" | "date" | "money"; required: boolean; unit: string | null }[];
+  source: "manual" | "sheet";
+  rows: number;
+  updated_at: string;
+  data_as_of: string;
+  stale: boolean;
+  last_synced_at: string | null;
+  last_sync_status: string | null;
+  sheet: { sheet_url: string; sheet_range: string; column_map: Record<string, string> } | null;
+}
+
+export interface LiveRowOut {
+  key: string;
+  values: Record<string, LiveValue>;
+  updated_at: string;
+  updated_by: string | null;
+}
+
+export interface LiveHistoryOut {
+  key: string;
+  old_values: Record<string, LiveValue> | null;
+  new_values: Record<string, LiveValue> | null;
+  changed_by: string | null;
+  changed_at: string;
+}
+
+export interface ImportOut {
+  dry_run: boolean;
+  applied: boolean;
+  counts: { added: number; changed: number; unchanged: number };
+  rows: { line: number; key: string; change: "added" | "changed" | "unchanged" }[];
+  problems: { line: number; column: string | null; message: string }[];
+}
+
+// --- Google Sheet link (#26) ------------------------------------------------------------------
+
+export interface SheetProblemOut {
+  row: number | null;
+  column: string | null;
+  message: string;
+}
+
+export interface SheetPreviewOut {
+  header: string[];
+  column_map: Record<string, string>;
+  counts: { added: number; changed: number; unchanged: number; removed: number };
+  problems: SheetProblemOut[];
+  error: string | null; // read, but can't be synced as mapped: fix the map and test again
+}
+
+export interface SyncOut {
+  status: "ok" | "partial" | "failed";
+  added: number;
+  changed: number;
+  unchanged: number;
+  removed: number;
+  problems: SheetProblemOut[];
+}
+
+export interface SyncRunOut {
+  id: number;
+  started_at: string;
+  finished_at: string | null;
+  status: "ok" | "partial" | "failed" | null;
+  added: number | null;
+  changed: number | null;
+  removed: number | null;
+  errors: SheetProblemOut[];
 }

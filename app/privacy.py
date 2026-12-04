@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import ipaddress
 import re
+from datetime import datetime, timedelta
 
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 
@@ -42,6 +43,13 @@ def mask(text: str) -> str:
     """Replace email addresses with "[email]" and phone numbers with "[phone]"."""
     text = _EMAIL.sub("[email]", text)
     return _CANDIDATE.sub(_replace_phone, text)
+
+
+def retention_cutoff(now: datetime, retention_days: int) -> datetime:
+    """Questions logged before this are deleted (LOG_RETENTION_DAYS, NFR-4)."""
+    if retention_days < 1:
+        raise ValueError("LOG_RETENTION_DAYS must be at least 1")
+    return now - timedelta(days=retention_days)
 
 
 def client_hash(ip: str, secret: str) -> str:
