@@ -9,8 +9,8 @@
 # - Facts in must_include come from data/sample-docs. Never put a price, fee, discount, date or
 #   seat count there: those are live data and go in live_checks.
 # - The `verified` cases rely on data/seed/verified_answers.yaml.
-# - Percentages from documents (the 20% deposit) are not used: SC-3 treats every percentage as
-#   a live value, so the bot can't show them and the case could never pass.
+# - Percentages are live data too: the deposit comes from booking_terms (#76), never from a
+#   document.
 
 # --- docs_fact: facts from the documents -----------------------------------------------------
 
@@ -140,6 +140,13 @@
   expected_outcome: answer
   live_checks:
     - { dataset: trek_prices, key: langtang, field: price_usd }
+
+- id: deposit-percent
+  question: "How much deposit do I need to pay to book a trek?"
+  category: live_data
+  expected_outcome: answer
+  live_checks:
+    - { dataset: booking_terms, key: standard, field: deposit_percent }
 
 - id: manaslu-price
   question: "What is the price of the Manaslu Circuit trek?"

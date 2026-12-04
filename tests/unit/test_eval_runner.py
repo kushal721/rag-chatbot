@@ -414,6 +414,7 @@ async def test_prepare_loads_the_seed() -> None:
     documents = {s.document.slug: s.document.id for s in await repos.documents.list_documents()}
     assert len(documents) == 13 and "booking-policy-2025-old" in documents
     assert [d.name for d in await repos.live_data.list_datasets()] == [
+        "booking_terms",
         "departures",
         "offers",
         "permit_fees",

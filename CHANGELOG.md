@@ -44,6 +44,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `PATCH /admin/groups/{id}` (#31): edit a group's canonical question (masked, re-embedded) and topic (trimmed, lower case; empty clears)
 - Admin web app: Insights page (7 / 30 / 90 days, every section, a note when the comparison outlasts log retention; sample numbers signed out) and topic editing on the group page (#31)
 - `POST /internal/cleanup` (#32, NFR-4), called daily by `scheduled.yml`: deletes questions older than `LOG_RETENTION_DAYS` (groups keep their counts and canonical question) and flags active verified answers past `review_by` for re-check (`review_date_passed`). `app/repo/cleanup.py` with Postgres + fake contract tests; `retention_cutoff` in `app/privacy.py`
+- Live data set `booking_terms` (#76): the booking deposit (`deposit_percent`) is live data, editable in admin, so the bot can answer deposit questions (SC-3 treats every percentage as live). `booking-policy.md` no longer states the figure; narrow `live_field_triggers` "how much deposit" and "deposit percentage"; eval case `deposit-percent`. Existing deployments: re-run `seed_live_data.py` and `ingest.py`
 
 ### Changed
 - Live data seed loading (`app/livedata/seed.py`), document folder loading (`app/ingest/folder.py`) and the evaluation seed check (`load_eval_seed`) moved into `app/` so the scripts and the evaluation runner share them; seed files with invalid YAML now give a file error instead of a traceback
