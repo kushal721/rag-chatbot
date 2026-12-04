@@ -38,6 +38,16 @@ class NewLogEntry:
     latency_ms: int
 
 
+@dataclass(frozen=True)
+class FeedbackTarget:
+    log_id: int
+    group_id: uuid.UUID | None
+
+
+# Only answers the user actually saw can be rated (FR-12).
+SHOWN_OUTCOMES = ("answered", "verified")
+
+
 class QuestionLogRepo(Protocol):
     async def count_questions(
         self, *, since: datetime, session_id: str | None = None, client_hash: str | None = None
@@ -53,6 +63,13 @@ class QuestionLogRepo(Protocol):
         ...
 
     async def set_group(self, log_id: int, group_id: uuid.UUID) -> None: ...
+
+    async def set_feedback(
+        self, public_id: uuid.UUID, value: int, *, since: datetime
+    ) -> FeedbackTarget | None:
+        """Store the vote (the last one wins) on a shown answer created at or after `since`;
+        None when there is no such row."""
+        ...
 
 
 def _check_key(session_id: str | None, client_hash: str | None) -> None:
@@ -133,3 +150,24 @@ class PgQuestionLogRepo:
             await conn.execute(
                 "update question_log set group_id = %s where id = %s", (group_id, log_id)
             )
+
+    async def set_feedback(
+        self, public_id: uuid.UUID, value: int, *, since: datetime
+    ) -> FeedbackTarget | None:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                update question_log set feedback = %(value)s
+                where public_id = %(public_id)s and created_at >= %(since)s
+                  and outcome = any(%(shown)s)
+                returning id, group_id
+                """,
+                {
+                    "value": value,
+                    "public_id": public_id,
+                    "since": since,
+                    "shown": list(SHOWN_OUTCOMES),
+                },
+            )
+            row = await cur.fetchone()
+        return None if row is None else FeedbackTarget(int(row["id"]), row["group_id"])

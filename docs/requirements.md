@@ -72,8 +72,8 @@ Priority: **Must** = needed for v1 demo, **Should** = v1 if possible, **Could** 
 ### Web app
 | ID | Requirement | Priority | Acceptance criteria |
 |---|---|---|---|
-| FR-22 | **Chat UI** | Must | Chat with sources panel, suggested starter questions, 👍/👎, privacy notice, mobile friendly, keyboard accessible |
-| FR-23 | **Admin UI** | Must | Login; review queue; verified answers (with history); documents; live data (table + sheet link); reports; insights |
+| FR-22 | **Chat UI** | Must | The business's public website (home, a page per trek, about, contact) with a chat widget in the bottom-right corner of every page: sources panel, suggested starter questions, 👍/👎, privacy notice, mobile friendly (full screen on phones), keyboard accessible. Site content is read from the same documents the bot answers from; prices, fees and dates are never printed on the site, page buttons ask the chat instead |
+| FR-23 | **Admin UI** | Must | Login; review queue; verified answers (with history); documents; live data (table + sheet link); reports; insights. Signed out, `/admin` is a public view-only demo with fictional sample data; editing needs sign-in (ADR-0010) |
 | FR-24 | **Admin auth** | Must | Password login → signed expiring token; all `/admin/*` require it |
 | FR-25 | **Abuse limits** | Must | Max `MAX_QUESTIONS_PER_SESSION_PER_DAY` per session and `MAX_QUESTIONS_PER_IP_PER_DAY` per client (hashed IP); max question length 500 chars; admin login throttled (`ADMIN_LOGIN_MAX_ATTEMPTS` per `ADMIN_LOGIN_WINDOW_MINUTES`) |
 

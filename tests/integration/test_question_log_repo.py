@@ -10,7 +10,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 
 from app.repo.db import create_pool
-from app.repo.question_log import NewLogEntry, PgQuestionLogRepo, QuestionLogRepo
+from app.repo.question_log import FeedbackTarget, NewLogEntry, PgQuestionLogRepo, QuestionLogRepo
 from tests.fakes import KATHMANDU, FakeLogRow, FakeQuestionLogRepo
 
 NOW = datetime(2027, 1, 9, 10, 0, tzinfo=KATHMANDU)
@@ -96,6 +96,7 @@ class QuestionLogContract:
         assert row == {
             **{name: getattr(e, name) for name in STORED if name != "group_id"},
             "group_id": None,
+            "feedback": None,
         }
 
     async def test_insert_nulls_and_counting(self, repo: QuestionLogRepo, stored: Stored) -> None:
@@ -131,6 +132,36 @@ class QuestionLogContract:
         await repo.set_group(log_id, group_id)
         assert (await stored(log_id))["group_id"] == group_id
 
+    async def test_set_feedback_last_vote_wins(
+        self, repo: QuestionLogRepo, stored: Stored, make_group: MakeGroup
+    ) -> None:
+        e = entry(outcome="answered")
+        log_id = await repo.insert(e)
+        group_id = await make_group()
+        await repo.set_group(log_id, group_id)
+
+        assert await repo.set_feedback(e.public_id, -1, since=NOW) == FeedbackTarget(
+            log_id, group_id
+        )
+        assert (await stored(log_id))["feedback"] == -1
+        await repo.set_feedback(e.public_id, 1, since=NOW)
+        assert (await stored(log_id))["feedback"] == 1
+
+    async def test_set_feedback_only_recent_shown_answers(
+        self, repo: QuestionLogRepo, stored: Stored
+    ) -> None:
+        verified = entry(outcome="verified")
+        fallback = entry(outcome="fallback")
+        old = entry(outcome="answered", created_at=NOW - timedelta(seconds=1))
+        ids = [await repo.insert(x) for x in (verified, fallback, old)]
+
+        target = await repo.set_feedback(verified.public_id, 1, since=NOW)
+        assert target == FeedbackTarget(ids[0], None)
+        assert await repo.set_feedback(fallback.public_id, 1, since=NOW) is None
+        assert await repo.set_feedback(old.public_id, 1, since=NOW) is None
+        assert await repo.set_feedback(uuid.uuid4(), 1, since=NOW) is None
+        assert [(await stored(i))["feedback"] for i in ids] == [1, None, None]
+
 
 class TestFakeQuestionLogRepo(QuestionLogContract):
     @pytest.fixture
@@ -153,7 +184,11 @@ class TestFakeQuestionLogRepo(QuestionLogContract):
         async def read(log_id: int) -> dict[str, Any]:
             e = fake.entries[log_id]
             row = {name: getattr(e, name) for name in STORED if name != "group_id"}
-            return {**row, "group_id": fake.group_ids.get(log_id)}
+            return {
+                **row,
+                "group_id": fake.group_ids.get(log_id),
+                "feedback": fake.feedback.get(log_id),
+            }
 
         return read
 
@@ -195,7 +230,7 @@ class TestPgQuestionLogRepo(QuestionLogContract):
             cur = await db.execute(
                 "select public_id, created_at, session_id, client_hash, question_masked, outcome, "
                 "llm_confidence, final_confidence, checks, draft_answer, answer_shown, sources, "
-                "live_facts_used, fallback_reason, model, latency_ms, group_id "
+                "live_facts_used, fallback_reason, model, latency_ms, group_id, feedback "
                 "from question_log where id = %s",
                 (log_id,),
             )

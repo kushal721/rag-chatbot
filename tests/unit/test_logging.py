@@ -5,7 +5,7 @@ import logging
 import uuid
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -20,6 +20,7 @@ from app.pipeline.logging import (
     log_entry,
     log_result,
     needs_review,
+    record_feedback,
     review_status,
 )
 from app.pipeline.safety import CheckResult
@@ -351,3 +352,106 @@ async def test_logging_failure_never_raises(caplog: pytest.LogCaptureFixture) ->
 
     assert "question logging failed" in caplog.text
     assert repos.question_groups.groups == {}
+
+
+# --- Feedback (SC-4) ------------------------------------------------------------------------
+
+
+async def logged(repos: FakeRepo, r: PipelineResult) -> uuid.UUID:
+    """Log `r` and return the id of its group."""
+    await log(repos, r)
+    log_id = max(repos.question_log.entries)
+    return repos.question_log.group_ids[log_id]
+
+
+async def vote(repos: FakeRepo, r: PipelineResult, value: Literal[1, -1], **kw: Any) -> bool:
+    clock = kw.pop("clock", FixedClock())
+    return await record_feedback(r.public_id, value, repos=repos, clock=clock)
+
+
+async def test_thumbs_down_puts_group_in_review_queue() -> None:
+    repos = FakeRepo()
+    r = result()
+    group_id = await logged(repos, r)  # answered at 100 → no_action
+
+    assert await vote(repos, r, -1)
+
+    group = repos.question_groups.groups[group_id]
+    assert group.review_status == "needs_review"
+    assert group.flags == ("thumbs_down",)
+    assert repos.question_log.feedback == {1: -1}
+
+
+async def test_thumbs_down_on_verified_answer_reopens_approved_group() -> None:
+    repos = FakeRepo()
+    q = "How long is the ABC trek?"
+    group_id = uuid.uuid4()
+    repos.question_groups.add(
+        FakeQuestionGroup(q, 2, "approved", NOW, id=group_id, embedding=EMBED.vector(q))
+    )
+    await repos.verified.create(NewVerifiedAnswer(q, "10 days.", EMBED.vector(q), group_id))
+    r = result(q, outcome="verified", llm_confidence=None, draft_answer=None)
+    await log(repos, r)
+
+    assert await vote(repos, r, -1)
+
+    assert repos.question_groups.groups[group_id].review_status == "needs_review"
+
+
+async def test_thumbs_up_changes_nothing_but_the_row() -> None:
+    repos = FakeRepo()
+    r = result()
+    group_id = await logged(repos, r)
+    before = repos.question_groups.groups[group_id]
+
+    assert await vote(repos, r, 1)
+
+    assert repos.question_groups.groups[group_id] == before
+    assert repos.question_log.feedback == {1: 1}
+
+
+async def test_last_vote_wins_and_flag_stays() -> None:
+    repos = FakeRepo()
+    r = result()
+    group_id = await logged(repos, r)
+
+    await vote(repos, r, -1)
+    await vote(repos, r, -1)
+    await vote(repos, r, 1)
+
+    assert repos.question_log.feedback == {1: 1}
+    assert repos.question_groups.groups[group_id].flags == ("thumbs_down",)
+
+
+async def test_only_answers_from_the_last_24_hours() -> None:
+    repos = FakeRepo()
+    r = result()
+    await log(repos, r)
+    clock = FixedClock(NOW + timedelta(hours=24))
+    assert await vote(repos, r, 1, clock=clock)
+    clock.advance(timedelta(seconds=1))
+    assert not await vote(repos, r, -1, clock=clock)
+    assert repos.question_log.feedback == {1: 1}
+
+
+@pytest.mark.parametrize("outcome", ["fallback", "clarified", "error", "rate_limited"])
+async def test_only_shown_answers_can_be_rated(outcome: str) -> None:
+    repos = FakeRepo()
+    r = below_100(outcome=outcome)
+    group_id = await logged(repos, r) if outcome != "rate_limited" else None
+    assert not await vote(repos, r, -1)
+    assert repos.question_log.feedback == {}
+    if group_id is not None:
+        assert repos.question_groups.groups[group_id].flags == ()
+
+
+async def test_unknown_log_id() -> None:
+    assert not await vote(FakeRepo(), result(), -1)
+
+
+async def test_thumbs_down_without_group_is_still_stored() -> None:
+    repos = FakeRepo()
+    r = result(embedding=None)  # logged without a group
+    await log(repos, r)
+    assert await vote(repos, r, -1)
+    assert repos.question_log.feedback == {1: -1}

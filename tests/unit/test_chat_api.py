@@ -259,3 +259,63 @@ def test_logged_questions_count_toward_the_session_limit() -> None:
             for _ in range(3)
         ]
     assert types == ["fallback", "fallback", "limit"]
+
+
+# --- Feedback -------------------------------------------------------------------------------
+
+
+async def test_feedback_thumbs_down_flags_the_group(
+    app: FastAPI, client: TestClient, repos: FakeRepo
+) -> None:
+    await add_document(repos)
+    wire(app, FakeLLM(reply()), repos)
+    log_id = client.post("/chat", json={"session_id": SESSION, "message": QUESTION}).json()[
+        "log_id"
+    ]
+
+    response = client.post("/feedback", json={"log_id": log_id, "value": -1})
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    [group] = repos.question_groups.groups.values()
+    assert (group.review_status, group.flags) == ("needs_review", ("thumbs_down",))
+
+
+def test_feedback_unknown_answer_is_404(app: FastAPI, client: TestClient) -> None:
+    wire(app, FakeLLM())
+    response = client.post("/feedback", json={"log_id": str(uuid.uuid4()), "value": 1})
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"log_id": "nope", "value": 1},
+        {"log_id": SESSION, "value": 0},
+        {"log_id": SESSION, "value": 2},
+        {"log_id": SESSION, "value": True},
+        {"log_id": SESSION, "value": 1.0},
+        {"log_id": SESSION, "value": "1"},
+        {"log_id": SESSION},
+    ],
+)
+def test_feedback_validation(app: FastAPI, client: TestClient, payload: dict[str, Any]) -> None:
+    wire(app, FakeLLM())
+    assert client.post("/feedback", json=payload).status_code == 422
+
+
+def test_feedback_unavailable_without_database(client: TestClient) -> None:
+    response = client.post("/feedback", json={"log_id": SESSION, "value": 1})
+    assert response.status_code == 503
+
+
+def test_feedback_database_error_is_503(app: FastAPI, client: TestClient) -> None:
+    repos = wire(app, FakeLLM())
+
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("db down")
+
+    repos.question_log.set_feedback = broken  # type: ignore[method-assign]
+    response = client.post("/feedback", json={"log_id": SESSION, "value": 1})
+    assert response.status_code == 503
+    assert "db down" not in response.text

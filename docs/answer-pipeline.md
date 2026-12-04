@@ -5,7 +5,7 @@ This document defines exactly how a question becomes an answer, a clarification 
 ## 1. Overview
 
 ```
- 0. validate · rate-limit · mask PII
+ 0. validate · bot switched off? → fallback · rate-limit · mask PII
  1. embed question
  2. verified answer strong match + entity guard "same"? ──yes──► fill placeholders ─► outcome "verified" (confidence 100)
         │ no
@@ -123,7 +123,7 @@ Each check is a pure function returning `CheckResult(passed: bool, cap: int | No
 | **SC-1 Citation** | If confidence is 100: `cited_sources` is non-empty and every ID exists in this request's context | 90 |
 | **SC-2 Grounding** | Every number, amount, duration, date and quoted term in `answer` appears in the text of the cited sources (normalised: "10 days" ≈ "10-day", "USD 950" ≈ "$950" ≈ "950 USD") | 80 |
 | **SC-3 Live data** | Every price, fee, date, seat count or discount in `answer` matches a value from a live-data tool result (`L#`) or filled placeholder in **this** request. Also fails if the question asks for a live value (detected by `live_field_triggers`, see below) but this request used no live data: no live tool call and no filled placeholder | 70 |
-| **SC-4 Feedback** | After the fact: a 👎 on a shown answer puts its group in the review queue (status `needs_review`, flag `thumbs_down`) regardless of confidence | — |
+| **SC-4 Feedback** | After the fact: a 👎 on a shown answer puts its group in the review queue (status `needs_review`, flag `thumbs_down`) regardless of confidence or current status, also `approved` and `out_of_scope`. A later 👍 on the same answer doesn't remove the flag | — |
 
 Clarifying questions are checked by SC-2 too (they must not introduce facts). A clarifying question usually cites nothing, so it is checked against every source in the request ("SC-2 clarification").
 
@@ -150,6 +150,7 @@ The public response **never** contains confidence, checks, drafts or reasons.
 
 | Value | When |
 |---|---|
+| `bot_disabled` | Step 0: the bot is switched off (Admin → Settings, `settings.bot_enabled = false`): the fallback message with the contact line, no related questions, no embedding or LLM call; logged but not grouped, so it stays out of the review queue |
 | `no_relevant_context` | Step 3: nothing relevant, LLM skipped |
 | `invalid_llm_output` | Step 4: invalid JSON after the retry |
 | `low_confidence` | Final confidence below 100 |
@@ -179,8 +180,8 @@ Details (`pipeline/logging.py`, pure rules; the repos only read and write):
 
 The admin review queue (`/admin/review`) shows:
 1. **Unanswered:** `question_groups` where `latest_confidence < 100` and `review_status = 'needs_review'`, ordered by `ask_count DESC, last_asked DESC`. Each item shows the latest draft answer, its sources, check results and the LLM's reason.
-2. **Thumbs down:** groups flagged `thumbs_down`, newest first.
-3. **Verified answers to re-check:** `needs_recheck = true` (document updated, `review_by` passed, missing live field).
+2. **Thumbs down:** groups flagged `thumbs_down`, newest first. Any review action clears the flag.
+3. **Verified answers to re-check:** active ones with `needs_recheck = true` (document updated, missing live field, or `review_date_passed` set by the daily cleanup) or a `review_by` date before today (business time zone).
 
 Review actions (FR-11):
 | Action | Effect |
