@@ -1,0 +1,671 @@
+/* Header */
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: rgb(247 245 240 / 94%);
+  backdrop-filter: saturate(1.4) blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+
+.site-header__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 4.25rem;
+  flex-wrap: wrap;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--navy);
+  text-decoration: none;
+  margin: 0;
+}
+
+.brand__name {
+  font-family: var(--serif);
+  font-size: 1.3rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.nav {
+  list-style: none;
+  display: flex;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  flex-wrap: wrap;
+}
+
+.nav__link {
+  display: block;
+  padding: 0.5rem 0.8rem;
+  border-radius: 999px;
+  color: var(--ink-soft);
+  text-decoration: none;
+  font-weight: 500;
+  font-size: 0.98rem;
+}
+
+.nav__link:hover,
+.nav__link[aria-current="page"] {
+  background: var(--mist);
+  color: var(--ink);
+}
+
+.prayer-flags {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  height: 4px;
+}
+
+.prayer-flags span:nth-child(1) {
+  background: var(--flag-blue);
+}
+.prayer-flags span:nth-child(2) {
+  background: var(--flag-white);
+}
+.prayer-flags span:nth-child(3) {
+  background: var(--flag-red);
+}
+.prayer-flags span:nth-child(4) {
+  background: var(--flag-green);
+}
+.prayer-flags span:nth-child(5) {
+  background: var(--flag-yellow);
+}
+
+/* Hero */
+.hero {
+  position: relative;
+  min-height: min(78vh, 640px);
+  display: grid;
+  align-items: center;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.hero__art,
+.trek-hero__art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -2;
+}
+
+.hero::after,
+.trek-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, rgb(18 38 64 / 72%) 0%, rgb(18 38 64 / 35%) 55%, rgb(18 38 64 / 0%) 100%);
+}
+
+.hero__content {
+  padding-block: 5rem 7rem;
+  color: #fff;
+}
+
+.hero__title {
+  color: #fff;
+  max-width: 15ch;
+  text-shadow: 0 2px 18px rgb(0 0 0 / 25%);
+}
+
+.hero__lead {
+  max-width: 52ch;
+  font-size: 1.15rem;
+  color: rgb(255 255 255 / 92%);
+}
+
+.hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1.75rem;
+}
+
+.eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: rgb(255 255 255 / 85%);
+  margin-bottom: 1rem;
+}
+
+/* Sections */
+.section {
+  padding-block: clamp(3.5rem, 7vw, 6rem);
+}
+
+.section--tinted {
+  background: var(--mist);
+}
+
+.section--dark {
+  background: var(--navy-deep);
+  color: #e8edf3;
+}
+
+.section--dark h2 {
+  color: #fff;
+}
+
+.section__head {
+  max-width: 62ch;
+  margin-bottom: 2.25rem;
+}
+
+.section__lead {
+  color: var(--muted);
+  font-size: 1.08rem;
+}
+
+/* Trek cards */
+.trek-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 1.5rem;
+}
+
+.trek-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  transition:
+    transform 0.2s,
+    box-shadow 0.2s;
+}
+
+.trek-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-lg);
+}
+
+.trek-card__art {
+  position: relative;
+  aspect-ratio: 16 / 8;
+}
+
+.trek-card__art svg {
+  width: 100%;
+  height: 100%;
+}
+
+.trek-card__art .level {
+  position: absolute;
+  top: 0.85rem;
+  left: 0.85rem;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
+}
+
+.trek-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 1.25rem 1.35rem 1.4rem;
+  flex: 1;
+}
+
+.trek-card__title {
+  font-size: 1.35rem;
+  margin-bottom: 0.35rem;
+}
+
+/* The whole card opens the trek; the price button sits above the stretched link. */
+.trek-card__link {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.trek-card__link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.trek-card__link:focus-visible {
+  outline: none;
+}
+
+.trek-card:has(.trek-card__link:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.trek-card__summary {
+  color: var(--ink-soft);
+  font-size: 0.98rem;
+  flex: 1;
+}
+
+.trek-card__facts {
+  display: flex;
+  gap: 1.75rem;
+  margin: 0.25rem 0 1rem;
+}
+
+.trek-card__facts dt {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.trek-card__facts dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.trek-card__ask {
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+  min-height: 2.5rem;
+  padding: 0.4rem 1rem;
+  font-size: 0.92rem;
+}
+
+/* Why us */
+.why {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 3rem;
+  align-items: start;
+}
+
+.why__guides {
+  padding-left: 1.1rem;
+  color: var(--ink-soft);
+  margin: 0 0 1.25rem;
+}
+
+.why__guides li {
+  margin-bottom: 0.4rem;
+}
+
+.why__grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.why__item {
+  background: var(--paper);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+  box-shadow: var(--shadow);
+  font-weight: 500;
+}
+
+.why__number {
+  display: block;
+  font-family: var(--serif);
+  font-size: 1.6rem;
+  color: var(--accent);
+  margin-bottom: 0.35rem;
+}
+
+/* Plan your trek */
+.topic-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 1.25rem;
+}
+
+.topic {
+  display: flex;
+  flex-direction: column;
+  padding: 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+
+.topic h3 {
+  margin-bottom: 0.4rem;
+}
+
+.topic p {
+  color: var(--ink-soft);
+  flex: 1;
+}
+
+.topic__ask {
+  text-align: left;
+  background: var(--mist);
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0.7rem 0.85rem;
+  font-size: 0.93rem;
+  color: var(--navy);
+  cursor: pointer;
+  font-style: italic;
+}
+
+.topic__ask:hover {
+  background: #e1e7ee;
+}
+
+/* Contact */
+.contact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 2.5rem;
+  align-items: center;
+}
+
+.contact__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.contact__list li {
+  display: grid;
+  gap: 0.1rem;
+  font-size: 1.1rem;
+}
+
+.contact__label {
+  font-size: 0.78rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #b7c3d1;
+}
+
+.section--dark a {
+  color: #fff;
+}
+
+.section--dark a:hover {
+  color: #ffd7c2;
+}
+
+/* Trek page */
+.trek-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 340px;
+  display: flex;
+  align-items: flex-end;
+}
+
+.trek-hero--short {
+  min-height: 260px;
+}
+
+.trek-hero__content {
+  padding-block: 3rem 2.5rem;
+  color: #fff;
+}
+
+.trek-hero__title {
+  color: #fff;
+  margin-bottom: 0.9rem;
+  text-shadow: 0 2px 18px rgb(0 0 0 / 25%);
+}
+
+.breadcrumb {
+  font-size: 0.92rem;
+  margin-bottom: 0.75rem;
+  color: rgb(255 255 255 / 85%);
+}
+
+.breadcrumb a {
+  color: #fff;
+}
+
+.trek-hero__chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.trek-hero__chips li {
+  padding: 0.3rem 0.85rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 92%);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.trek__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 3rem;
+  padding-block: 3rem 4rem;
+  align-items: start;
+}
+
+.prose {
+  max-width: 72ch;
+}
+
+.prose--narrow {
+  max-width: 68ch;
+  padding-block: 3rem 4rem;
+}
+
+.prose section + section {
+  margin-top: 2.5rem;
+}
+
+.prose ul,
+.prose ol {
+  padding-left: 1.25rem;
+}
+
+.prose li {
+  margin-bottom: 0.4rem;
+}
+
+.lead {
+  font-size: 1.2rem;
+  color: var(--ink);
+}
+
+.itinerary th[scope="row"] {
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.trek__aside {
+  position: sticky;
+  top: 6rem;
+  display: grid;
+  gap: 1.25rem;
+}
+
+.card {
+  background: var(--paper);
+  border-radius: var(--radius);
+  padding: 1.4rem;
+  box-shadow: var(--shadow);
+}
+
+.card--accent {
+  border-top: 4px solid var(--accent);
+}
+
+.card__title {
+  font-size: 1.2rem;
+  margin-bottom: 0.6rem;
+}
+
+.card p {
+  font-size: 0.97rem;
+}
+
+.facts {
+  margin: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.facts dt {
+  font-size: 0.76rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+  font-size: 0.96rem;
+}
+
+.more-treks {
+  list-style: none;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 1rem;
+}
+
+.more-treks a {
+  display: grid;
+  gap: 0.2rem;
+  padding: 1.1rem 1.2rem;
+  border-radius: var(--radius);
+  background: var(--paper);
+  text-decoration: none;
+  box-shadow: var(--shadow);
+  font-size: 0.93rem;
+}
+
+.more-treks__name {
+  font-family: var(--serif);
+  font-size: 1.12rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.not-found {
+  padding-block: 5rem;
+}
+
+/* Footer */
+.site-footer {
+  background: #0d1b2e;
+  color: #c9d3de;
+  padding-top: 3rem;
+  font-size: 0.96rem;
+}
+
+.site-footer a {
+  color: #fff;
+}
+
+.brand--footer {
+  color: #fff;
+  margin-bottom: 0.6rem;
+}
+
+.brand--footer .brand__name {
+  color: #fff;
+}
+
+.site-footer .muted {
+  color: #9fb0c2;
+}
+
+.site-footer__grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  gap: 2rem;
+  padding-bottom: 2.5rem;
+}
+
+.site-footer__heading {
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #9fb0c2;
+  margin-bottom: 0.75rem;
+}
+
+.site-footer__legal {
+  border-top: 1px solid rgb(255 255 255 / 10%);
+  padding-block: 1.25rem 6rem; /* room for the chat launcher */
+  font-size: 0.85rem;
+  color: #9fb0c2;
+}
+
+/* Responsive */
+@media (max-width: 960px) {
+  .trek__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .trek__aside {
+    position: static;
+  }
+
+  .why,
+  .contact {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .site-header__inner {
+    padding-block: 0.6rem;
+  }
+
+  .nav {
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+
+  .nav__link {
+    white-space: nowrap;
+    padding: 0.4rem 0.7rem;
+  }
+
+  .hero {
+    min-height: 0;
+  }
+
+  .hero__content {
+    padding-block: 3.5rem 5rem;
+  }
+
+  .why__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .site-footer__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

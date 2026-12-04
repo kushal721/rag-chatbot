@@ -5,7 +5,7 @@ This document defines exactly how a question becomes an answer, a clarification 
 ## 1. Overview
 
 ```
- 0. validate · rate-limit · mask PII
+ 0. validate · bot switched off? → fallback · rate-limit · mask PII
  1. embed question
  2. verified answer strong match + entity guard "same"? ──yes──► fill placeholders ─► outcome "verified" (confidence 100)
         │ no
@@ -123,7 +123,7 @@ Each check is a pure function returning `CheckResult(passed: bool, cap: int | No
 | **SC-1 Citation** | If confidence is 100: `cited_sources` is non-empty and every ID exists in this request's context | 90 |
 | **SC-2 Grounding** | Every number, amount, duration, date and quoted term in `answer` appears in the text of the cited sources (normalised: "10 days" ≈ "10-day", "USD 950" ≈ "$950" ≈ "950 USD") | 80 |
 | **SC-3 Live data** | Every price, fee, date, seat count or discount in `answer` matches a value from a live-data tool result (`L#`) or filled placeholder in **this** request. Also fails if the question asks for a live value (detected by `live_field_triggers`, see below) but this request used no live data: no live tool call and no filled placeholder | 70 |
-| **SC-4 Feedback** | After the fact: a 👎 on a shown answer puts its group in the review queue (status `needs_review`, flag `thumbs_down`) regardless of confidence | — |
+| **SC-4 Feedback** | After the fact: a 👎 on a shown answer puts its group in the review queue (status `needs_review`, flag `thumbs_down`) regardless of confidence or current status, also `approved` and `out_of_scope`. A later 👍 on the same answer doesn't remove the flag | — |
 
 Clarifying questions are checked by SC-2 too (they must not introduce facts). A clarifying question usually cites nothing, so it is checked against every source in the request ("SC-2 clarification").
 
@@ -146,6 +146,19 @@ Clarifying questions are checked by SC-2 too (they must not introduce facts). A 
 
 The public response **never** contains confidence, checks, drafts or reasons.
 
+`question_log.fallback_reason` says why the user didn't get an answer:
+
+| Value | When |
+|---|---|
+| `bot_disabled` | Step 0: the bot is switched off (Admin → Settings, `settings.bot_enabled = false`): the fallback message with the contact line, no related questions, no embedding or LLM call; logged but not grouped, so it stays out of the review queue |
+| `no_relevant_context` | Step 3: nothing relevant, LLM skipped |
+| `invalid_llm_output` | Step 4: invalid JSON after the retry |
+| `low_confidence` | Final confidence below 100 |
+| `clarification_not_grounded` | The clarifying question failed SC-2 |
+| `empty_answer` | Confidence 100 but the answer text is empty |
+| `session_limit` / `client_limit` | Outcome `rate_limited` (§10) |
+| `error:<step>` | Outcome `error`; the step that failed (`limits`, `embed`, `verified`, `retrieve`, `generate`, `checks`, `respond`) |
+
 ### Step 7 — Log (background task, `pipeline/logging.py`)
 1. Insert into `question_log`: masked question, embedding ref, `client_hash` (§10), outcome, `llm_confidence`, `final_confidence`, `checks` (JSON of each result), `answer_shown` (or null), `draft_answer` (always the LLM answer, even when not shown), sources, live facts used, `fallback_reason`, model, latency ms, session id, timestamps.
 2. **Group upsert:** find the 5 nearest `question_groups` rows by canonical-question embedding and check them in similarity order.
@@ -154,12 +167,21 @@ The public response **never** contains confidence, checks, drafts or reasons.
    - `review_status`: if final confidence < 100 and the group isn't `out_of_scope` → `needs_review`. A group with an active verified answer stays `approved`.
 3. Link the log row to the group (`group_id`).
 
+Details (`pipeline/logging.py`, pure rules; the repos only read and write):
+- `checks` is `{"llm_reason": "...", "results": [{"name", "passed", "cap", "detail"}, …]}`, so the review queue can show the LLM's reason without its own column; `null` when the LLM gave no usable output. `sources` lists every source in the request with its `D#`/`V#`/`L#` ID.
+- `latest_answer` is the draft (what a reviewer approves), else the answer shown (verified). `latest_confidence` is the final confidence, or **0** when there is none (no LLM call, invalid output), so the question is in the review queue.
+- A **new** group starts `needs_review` when the question got no answer at 100, else `no_action`. An existing group: `out_of_scope` stays; `approved` with an active verified answer (`verified_answers.group_id`, `status = 'active'`) stays; otherwise below 100 → `needs_review`, at 100 unchanged (a group waiting for review keeps waiting).
+- Outcome `error` counts an ask but never changes the review status: it's an outage, not a gap in the documents.
+- No embedding (`rate_limited`, or embedding failed) → the row is logged without a group.
+- The status is written compare-and-set: if an admin changed it between the read and the write, the admin's value stays. Two identical first questions at the same moment can create two groups; an admin can merge them later by editing canonical text, and that's acceptable for a background task.
+- Logging failures are logged and swallowed; the user already has their reply.
+
 ## 4. Outcomes and review queue
 
 The admin review queue (`/admin/review`) shows:
 1. **Unanswered:** `question_groups` where `latest_confidence < 100` and `review_status = 'needs_review'`, ordered by `ask_count DESC, last_asked DESC`. Each item shows the latest draft answer, its sources, check results and the LLM's reason.
-2. **Thumbs down:** groups flagged `thumbs_down`, newest first.
-3. **Verified answers to re-check:** `needs_recheck = true` (document updated, `review_by` passed, missing live field).
+2. **Thumbs down:** groups flagged `thumbs_down`, newest first. Any review action clears the flag.
+3. **Verified answers to re-check:** active ones with `needs_recheck = true` (document updated, missing live field, or `review_date_passed` set by the daily cleanup) or a `review_by` date before today (business time zone).
 
 Review actions (FR-11):
 | Action | Effect |

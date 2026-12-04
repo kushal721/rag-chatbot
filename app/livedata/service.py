@@ -12,10 +12,14 @@ CSV import (#25) and the Google Sheet sync (#26).
 | `date` | `2027-03-06`, `06/03/2027` (DD/MM/YYYY) | ISO date string |
 
 Blank optional fields are left out of the stored values; blank required fields are an error.
+
+CSV import and export (FR-15) use the same columns: the key field, then the data set's fields.
 """
 
+import csv
+import io
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -175,3 +179,96 @@ async def load_snapshot(
         except UnknownDatasetError:
             continue
     return snapshot
+
+
+# --- CSV import / export (FR-15) ------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class CsvRow:
+    line: int  # line number in the file (the header is line 1)
+    key: str
+    values: dict[str, Scalar]
+
+
+@dataclass(frozen=True)
+class CsvProblem:
+    line: int
+    column: str | None
+    message: str
+
+    def __str__(self) -> str:
+        column = f"{self.column}: " if self.column else ""
+        return f"line {self.line}: {column}{self.message}"
+
+
+@dataclass(frozen=True)
+class CsvRead:
+    rows: list[CsvRow]
+    problems: list[CsvProblem]  # every bad row, not just the first
+
+
+def read_csv(definition: DatasetDef, text: str) -> CsvRead:
+    """Validate a whole CSV (first row = column names) without writing anything."""
+    reader = csv.DictReader(io.StringIO(text.removeprefix("\ufeff")))
+    if not reader.fieldnames:
+        return CsvRead([], [CsvProblem(1, None, "the file is empty")])
+    header = [h.strip() for h in reader.fieldnames]
+    reader.fieldnames = header
+    known = [definition.key_field, *(f.name for f in definition.fields)]
+    columns = list(dict.fromkeys(header))
+    problems = [CsvProblem(1, c, "unknown column") for c in columns if c not in known]
+    problems += [CsvProblem(1, c, "duplicate column") for c in columns if header.count(c) > 1]
+    if definition.key_field not in header:
+        problems.append(CsvProblem(1, definition.key_field, "key column missing"))
+    if problems:
+        return CsvRead([], problems)
+
+    rows: list[CsvRow] = []
+    seen: dict[str, int] = {}
+    for record in reader:
+        line = reader.line_num
+        if None in record:
+            problems.append(CsvProblem(line, None, "more values than columns"))
+            continue
+        if not any((v or "").strip() for v in record.values()):
+            continue  # blank line
+        try:
+            key, values = parse_row(definition, record)
+        except RowError as exc:
+            problems.append(CsvProblem(line, exc.column, exc.message))
+            continue
+        if key in seen:
+            problems.append(CsvProblem(line, None, f"duplicate key {key!r} (line {seen[key]})"))
+            continue
+        seen[key] = line
+        rows.append(CsvRow(line, key, values))
+    return CsvRead(rows, problems)
+
+
+def import_changes(
+    current: Mapping[str, LiveFact], rows: Sequence[CsvRow]
+) -> list[tuple[CsvRow, FactChange]]:
+    """What importing `rows` would do to each row. Rows not in the file are kept."""
+    out: list[tuple[CsvRow, FactChange]] = []
+    for row in rows:
+        old = current.get(row.key)
+        change: FactChange = (
+            "added" if old is None else "unchanged" if dict(old.values) == row.values else "changed"
+        )
+        out.append((row, change))
+    return out
+
+
+def _cell(value: Scalar | None) -> str:
+    return "" if value is None else str(value)
+
+
+def write_csv(definition: DatasetDef, facts: Iterable[LiveFact]) -> str:
+    """The rows as CSV, in the columns import expects, so an export imports unchanged."""
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow([definition.key_field, *(f.name for f in definition.fields)])
+    for fact in facts:
+        writer.writerow([fact.key, *(_cell(fact.values.get(f.name)) for f in definition.fields)])
+    return out.getvalue()

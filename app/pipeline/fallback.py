@@ -134,3 +134,23 @@ async def find_related(
     except Exception:
         logger.warning("related questions lookup failed", exc_info=True)
         return ()
+
+
+MAX_SUGGESTIONS = 4
+
+
+def suggestions(
+    approved: Sequence[str], starters: Sequence[str], *, limit: int = MAX_SUGGESTIONS
+) -> tuple[str, ...]:
+    """Starter questions for the chat UI (GET /suggestions): the most-asked approved groups
+    first, then the configured `starter_questions`, without duplicates."""
+    seen: set[str] = set()
+    chosen: list[str] = []
+    for text in (*approved, *starters):
+        key = _key(text)
+        if key and key not in seen:
+            seen.add(key)
+            chosen.append(text.strip())
+        if len(chosen) == limit:
+            break
+    return tuple(chosen)

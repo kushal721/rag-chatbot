@@ -11,6 +11,7 @@ from psycopg.rows import DictRow
 from app.ingest.chunk import PATH_SEPARATOR
 from app.repo.db import create_pool
 from app.repo.documents import (
+    RECHECK_DOCUMENT_RETIRED,
     RECHECK_DOCUMENT_UPDATED,
     DocumentsRepo,
     NewChunk,
@@ -119,6 +120,59 @@ class DocumentsContract:
         # Still linked to v1 only; v3 replaces v2 but the answer was based on the same document.
         await repo.store_version(new_document(content_hash="h3"), new_chunks(1))
         assert (await get_answer(linked.id)).needs_recheck is True
+
+    async def test_get(self, repo: DocumentsRepo) -> None:
+        stored = await repo.store_version(new_document(), new_chunks(1))
+        assert await repo.get(stored.document.id) == stored.document
+        assert await repo.get(uuid.uuid4()) is None
+
+    async def test_list_shows_newest_version_per_slug(self, repo: DocumentsRepo) -> None:
+        assert await repo.list_documents() == []
+        await repo.store_version(new_document(), new_chunks(3))
+        v2 = await repo.store_version(new_document(content_hash="h2"), new_chunks(2))
+        permits = await repo.store_version(new_document("permits"), new_chunks(1))
+        await repo.retire(permits.document.id)
+
+        listed = await repo.list_documents()
+        assert [(s.document.slug, s.document.version, s.chunks) for s in listed] == [
+            ("abc-trek", 2, 2),
+            ("permits", 1, 0),
+        ]
+        assert listed[0].document == v2.document
+        assert listed[1].document.status == "retired"
+        assert listed[0].uploaded_at.tzinfo is not None
+
+    async def test_retire(
+        self, repo: DocumentsRepo, add_answer: AddAnswer, get_answer: GetAnswer
+    ) -> None:
+        stored = await repo.store_version(new_document(), new_chunks(2))
+        other = await repo.store_version(new_document("permits"), new_chunks(1))
+        linked = FakeVerifiedAnswer([stored.document.id])
+        unlinked = FakeVerifiedAnswer([other.document.id])
+        for answer in (linked, unlinked):
+            await add_answer(answer)
+
+        result = await repo.retire(stored.document.id)
+        assert result is not None
+        record, flagged = result
+        assert (record.id, record.status, flagged) == (stored.document.id, "retired", 1)
+        assert await repo.count_chunks(stored.document.id) == 0
+        assert await repo.get_active("abc-trek") is None
+        got = await get_answer(linked.id)
+        assert (got.needs_recheck, got.recheck_reason) == (True, RECHECK_DOCUMENT_RETIRED)
+        assert (await get_answer(unlinked.id)).needs_recheck is False
+        assert await repo.count_chunks(other.document.id) == 1
+
+        assert await repo.retire(stored.document.id) is None  # not active any more
+        assert await repo.retire(uuid.uuid4()) is None
+
+        again = await repo.store_version(new_document(), new_chunks(1))
+        assert (again.document.version, again.superseded_id) == (2, None)
+
+    async def test_superseded_version_isnt_retired(self, repo: DocumentsRepo) -> None:
+        v1 = await repo.store_version(new_document(), new_chunks(1))
+        await repo.store_version(new_document(content_hash="h2"), new_chunks(1))
+        assert await repo.retire(v1.document.id) is None
 
 
 class TestFakeDocumentsRepo(DocumentsContract):
