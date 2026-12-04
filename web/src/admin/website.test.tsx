@@ -80,7 +80,7 @@ async function signIn(user: ReturnType<typeof userEvent.setup>) {
 describe("view-only demo", () => {
   it("shows the sample site's pages and can't crawl", async () => {
     await visit("/admin/website");
-    expect(await screen.findByLabelText("Website address")).toHaveValue("https://yeti-ridge.example/");
+    await waitFor(() => expect(screen.getByLabelText("Website address")).toHaveValue("https://yeti-ridge.example/"));
     expect(screen.getByLabelText("Pages the bot must not read")).toHaveValue("/finance\n/account/*");
     const table = screen.getByRole("table", { name: "Pages read" });
     expect(within(table).getAllByRole("row")).toHaveLength(1 + 2 + treks.length);
@@ -125,7 +125,8 @@ describe("signed in", () => {
     const user = userEvent.setup();
     await visit("/admin/website");
     await signIn(user);
-    await user.type(await screen.findByLabelText("Website address"), "ftp://x");
+    await screen.findByText("Not crawled yet.");
+    await user.type(screen.getByLabelText("Website address"), "ftp://x");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Enter a web address starting with http:// or https://.");
   });
