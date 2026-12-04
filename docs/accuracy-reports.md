@@ -173,6 +173,16 @@ Admin → Reports → choose **date range** or **last N questions**. Computed by
 
 Export as Markdown or CSV. "Approved as-is" vs "edited" is a useful live accuracy signal: if most drafts are approved unchanged, the threshold might be stricter than needed.
 
+Details:
+
+- **Period.** A date range is whole days in `BUSINESS_TIMEZONE`, both ends included (default: the last 30 days, at most 366). "Last N" is the newest N logged questions (at most 10,000); its review decisions are those from the oldest of them until now.
+- **Rates** are shares of the questions in the period, except: "lowered" is out of the questions where the LLM said 100; the 👎 rate is out of answers shown (`answered` + `verified`); "as-is" is out of approvals. With nothing to divide by a rate is empty, not 0.
+- **Confidence buckets** of the final confidence: 100, 90–99, 70–89, 50–69, 0–49, and none (rate-limited, errors, verified answers).
+- **Review** counts decisions in the period from `review_actions` (one row per approve / out of scope / docs missing, written in the same transaction). An approval is *as-is* when the approved text equals the draft without its citations (whitespace aside); live values the API converted to placeholders don't count as edits. Decisions made before migration 002 aren't recorded.
+- **Top asked** counts the period's questions per group; **top unanswered** is all-time (`needs_review` by ask count).
+- **Latency** percentiles are nearest-rank, per outcome and overall.
+- **CSV** rows are `section,metric,value` with rates as fractions.
+
 ## 3. Business insights
 
 Admin → Insights (`reports/insights.py`):

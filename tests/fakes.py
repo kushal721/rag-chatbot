@@ -53,6 +53,7 @@ from app.repo.live_data import (
 )
 from app.repo.question_groups import GroupCandidate, LatestAnswer, QuestionGroup, ReviewStatus
 from app.repo.question_log import SHOWN_OUTCOMES, FeedbackTarget, NewLogEntry
+from app.repo.reports import ActionRow, FreshnessCounts, GroupRow, LogRow
 from app.repo.retrieval import ChunkHit
 from app.repo.review import (
     AlreadyApprovedError,
@@ -817,6 +818,14 @@ class FakeQuestionGroupsRepo:
         self.groups[group_id] = dataclasses.replace(g, review_status="needs_review", flags=flags)
 
 
+@dataclass(frozen=True)
+class FakeReviewAction:
+    group_id: uuid.UUID | None
+    action: str
+    edited: bool | None
+    created_at: datetime
+
+
 class FakeReviewRepo:
     """Review lists and actions over the fake groups, log and verified answers (FakeRepo
     links them). `eval_cases` records what approval creates."""
@@ -826,6 +835,7 @@ class FakeReviewRepo:
         self.log: FakeQuestionLogRepo | None = None
         self.verified: FakeVerifiedAnswersRepo | None = None
         self.eval_cases: list[FakeEvalCase] = []
+        self.actions: list[FakeReviewAction] = []  # review_actions rows
 
     def _groups(self) -> dict[uuid.UUID, QuestionGroup]:
         assert self.groups_repo is not None
@@ -934,7 +944,13 @@ class FakeReviewRepo:
         return GroupDetail(g, latest, recent_questions)
 
     async def approve(
-        self, group_id: uuid.UUID, answer: NewVerifiedAnswer, case: NewEvalCase
+        self,
+        group_id: uuid.UUID,
+        answer: NewVerifiedAnswer,
+        case: NewEvalCase,
+        *,
+        edited: bool,
+        at: datetime,
     ) -> uuid.UUID | None:
         assert self.groups_repo is not None and self.verified is not None
         g = self._groups().get(group_id)
@@ -959,9 +975,12 @@ class FakeReviewRepo:
                 case.expected_outcome,
             )
         )
+        self.actions.append(FakeReviewAction(group_id, "approved", edited, at))
         return created.id
 
-    async def mark_out_of_scope(self, group_id: uuid.UUID, note: str | None) -> bool:
+    async def mark_out_of_scope(
+        self, group_id: uuid.UUID, note: str | None, *, at: datetime
+    ) -> bool:
         g = self._groups().get(group_id)
         if g is None:
             return False
@@ -969,9 +988,10 @@ class FakeReviewRepo:
         self._groups()[group_id] = dataclasses.replace(
             g, review_status="out_of_scope", admin_note=note, flags=flags
         )
+        self.actions.append(FakeReviewAction(group_id, "out_of_scope", None, at))
         return True
 
-    async def mark_docs_missing(self, group_id: uuid.UUID, note: str) -> bool:
+    async def mark_docs_missing(self, group_id: uuid.UUID, note: str, *, at: datetime) -> bool:
         g = self._groups().get(group_id)
         if g is None:
             return False
@@ -979,7 +999,73 @@ class FakeReviewRepo:
         self._groups()[group_id] = dataclasses.replace(
             g, review_status="needs_review", admin_note=note, flags=(*flags, "docs_missing")
         )
+        self.actions.append(FakeReviewAction(group_id, "docs_missing", None, at))
         return True
+
+
+class FakeReportsRepo:
+    """Report reads over the other fakes (FakeRepo links them)."""
+
+    def __init__(
+        self,
+        log: FakeQuestionLogRepo,
+        groups: FakeQuestionGroupsRepo,
+        review: FakeReviewRepo,
+        verified: FakeVerifiedAnswersRepo,
+    ) -> None:
+        self.log, self.groups_repo, self.review, self.verified = log, groups, review, verified
+
+    def _rows(self) -> list[LogRow]:
+        ordered = sorted(self.log.entries.items(), key=lambda item: (item[1].created_at, item[0]))
+        return [
+            LogRow(
+                e.created_at,
+                e.session_id,
+                e.outcome,
+                e.llm_confidence,
+                e.final_confidence,
+                self.log.feedback.get(log_id),
+                e.latency_ms,
+                self.log.group_ids.get(log_id),
+            )
+            for log_id, e in ordered
+        ]
+
+    async def log_between(self, start: datetime, end: datetime) -> list[LogRow]:
+        return [r for r in self._rows() if start <= r.created_at < end]
+
+    async def last_log(self, n: int) -> list[LogRow]:
+        return self._rows()[-n:] if n > 0 else []
+
+    def _group_row(self, g: QuestionGroup) -> GroupRow:
+        return GroupRow(
+            g.id, g.canonical_question, g.ask_count, g.last_asked, g.review_status, tuple(g.flags)
+        )
+
+    async def groups(self, ids: Sequence[uuid.UUID]) -> list[GroupRow]:
+        return [self._group_row(g) for g in self.groups_repo.groups.values() if g.id in ids]
+
+    async def unanswered(self, limit: int) -> list[GroupRow]:
+        waiting = [g for g in self.groups_repo.groups.values() if g.review_status == "needs_review"]
+        waiting.sort(key=lambda g: str(g.id))
+        waiting.sort(key=lambda g: (g.ask_count, g.last_asked), reverse=True)
+        return [self._group_row(g) for g in waiting[:limit]]
+
+    async def review_actions(self, start: datetime, end: datetime) -> list[ActionRow]:
+        return [
+            ActionRow(a.group_id, a.action, a.edited, a.created_at)
+            for a in self.review.actions
+            if start <= a.created_at < end
+        ]
+
+    async def freshness(self, today: date) -> FreshnessCounts:
+        stale = sum(g.latest_answer_stale for g in self.groups_repo.groups.values())
+        recheck = sum(
+            a.status == "active"
+            and (a.needs_recheck or (a.review_by is not None and a.review_by < today))
+            for a in self.verified.answers.values()
+        )
+        return FreshnessCounts(stale, recheck)
 
 
 class FakeEvalCasesRepo:
@@ -1139,9 +1225,15 @@ class FakeRepo(Repos):
     review: FakeReviewRepo = field(default_factory=FakeReviewRepo)
     eval_cases: FakeEvalCasesRepo = field(default_factory=FakeEvalCasesRepo)
     eval_runs: FakeEvalRunsRepo = field(init=False)
+    reports: FakeReportsRepo = field(init=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "eval_runs", FakeEvalRunsRepo(self.eval_cases))
+        object.__setattr__(
+            self,
+            "reports",
+            FakeReportsRepo(self.question_log, self.question_groups, self.review, self.verified),
+        )
         object.__setattr__(self, "retrieval", FakeRetrievalRepo(self.documents))
         if self.question_groups.verified is None:
             self.question_groups.verified = self.verified

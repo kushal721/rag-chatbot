@@ -14,7 +14,7 @@ import {
 } from "../source";
 import { EditError, useAdminStore } from "../store";
 import type { LiveDataset, LiveRow } from "../types";
-import { daysAgo, EditButton, Panel, Time } from "../ui";
+import { daysAgo, downloadText, EditButton, Panel, Time } from "../ui";
 
 function message(e: unknown): string {
   if (e instanceof EditError || e instanceof AdminApiError || e instanceof RowFieldError) return e.message;
@@ -73,15 +73,6 @@ export function LiveDataList() {
   );
 }
 
-function download(filename: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
 export function LiveDatasetPage({ name }: { name: string }) {
   const { state } = useAdminStore();
   const source = useLiveSource();
@@ -125,7 +116,7 @@ export function LiveDatasetPage({ name }: { name: string }) {
   };
 
   const exportCsv = () =>
-    act(async () => download(`${dataset.name}.csv`, await source.exportCsv(dataset.name)), "Exported.");
+    act(async () => downloadText(`${dataset.name}.csv`, await source.exportCsv(dataset.name), "text/csv"), "Exported.");
 
   return (
     <>

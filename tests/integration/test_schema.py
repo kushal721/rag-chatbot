@@ -1,4 +1,4 @@
-"""001_init.sql against real Postgres + pgvector: tables, indexes and constraints."""
+"""The migrations against real Postgres + pgvector: tables, indexes and constraints."""
 
 import uuid
 
@@ -80,7 +80,7 @@ async def test_creates_search_indexes(db: AsyncConnection[DictRow], schema: str)
 
 async def test_apply_is_idempotent(database_url: str, schema: str) -> None:
     async with await connect(database_url, schema=schema) as conn:
-        assert await apply(conn, discover()) == ["001_init.sql"]
+        assert await apply(conn, discover()) == [m.filename for m in discover()]
         assert await apply(conn, discover()) == []
 
 
@@ -94,7 +94,8 @@ async def test_edited_migration_is_rejected(database_url: str, schema: str) -> N
 
 
 async def test_failed_migration_applies_nothing(database_url: str, schema: str) -> None:
-    broken = [*discover(), Migration(2, "002_broken.sql", "create table oops (;")]
+    after = len(discover()) + 1
+    broken = [*discover(), Migration(after, f"{after:03d}_broken.sql", "create table oops (;")]
     async with await connect(database_url, schema=schema) as conn:
         with pytest.raises(psycopg.errors.SyntaxError):
             await apply(conn, broken)
@@ -137,6 +138,19 @@ async def test_failed_migration_applies_nothing(database_url: str, schema: str) 
         ),
         (
             "insert into eval_cases (question, expected_outcome) values ('q', 'guess')",
+            (),
+        ),
+        (
+            "insert into review_actions (action, edited, created_at) values ('liked', null, now())",
+            (),
+        ),
+        (  # an approval says whether the draft was edited ...
+            "insert into review_actions (action, created_at) values ('approved', now())",
+            (),
+        ),
+        (  # ... and only an approval does
+            "insert into review_actions (action, edited, created_at)"
+            " values ('out_of_scope', false, now())",
             (),
         ),
     ],

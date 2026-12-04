@@ -171,7 +171,8 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #30 feat: live reports
 `type:feature` `area:reports` `priority:must` · FR-20
-- [ ] Date range or last N; all sections in `accuracy-reports.md` §2; Markdown/CSV export; admin UI page
+- [x] Date range or last N; all sections in `accuracy-reports.md` §2; Markdown/CSV export; admin UI page
+- [x] Review decisions recorded with their time (`review_actions`, migration 002) for the Review section
 
 ### #31 feat: business insights
 `type:feature` `area:reports` `priority:should` · FR-21

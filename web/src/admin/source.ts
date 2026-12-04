@@ -4,6 +4,7 @@
  * care which one they use.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { business } from "../content/business";
 import { fillTemplate, isStale } from "./liveData";
 import {
   AdminApiError,
@@ -28,6 +29,16 @@ import {
   type RecheckItemOut,
   type ReviewPage,
 } from "./api";
+import {
+  demoEvalDetail,
+  demoEvalRuns,
+  demoLiveReport,
+  type EvalRunDetail,
+  type EvalRunPage,
+  type LiveQuery,
+  type LiveReportOut,
+  liveQueryString,
+} from "./reports";
 import { useAdminSession } from "./session";
 import { current, EditError, recheckReason, reviewList, useAdminStore } from "./store";
 import type {
@@ -764,4 +775,55 @@ export function useSettingsSource(): SettingsSource {
       setBotEnabled: () => Promise.reject(new EditError("View-only demo: sign in to change settings.")),
     };
   }, [token, signOut]);
+}
+
+// --- Reports (#30) ------------------------------------------------------------------------------
+
+export interface ReportsSource {
+  live: boolean;
+  liveReport: (query: LiveQuery) => Promise<LiveReportOut>;
+  /** The report as a Markdown or CSV file; null in the demo (nothing real to export). */
+  exportLive: ((query: LiveQuery, format: "md" | "csv") => Promise<string>) | null;
+  evalRuns: (page: number) => Promise<EvalRunPage>;
+  evalRun: (id: string) => Promise<EvalRunDetail | null>;
+}
+
+export function useReportsSource(): ReportsSource {
+  const { token, signOut } = useAdminSession();
+  const { state } = useAdminStore();
+  return useMemo<ReportsSource>(() => {
+    if (token) {
+      const guard = async <T,>(f: () => Promise<T>): Promise<T> => {
+        try {
+          return await f();
+        } catch (e) {
+          if (e instanceof AdminApiError && e.status === 401) signOut();
+          throw e;
+        }
+      };
+      return {
+        live: true,
+        liveReport: (query) => guard(() => adminFetch<LiveReportOut>(token, `/admin/reports/live?${liveQueryString(query)}`)),
+        exportLive: (query, format) =>
+          guard(() => adminFetchText(token, `/admin/reports/live?${liveQueryString(query)}&format=${format}`)),
+        evalRuns: (page) => guard(() => adminFetch<EvalRunPage>(token, `/admin/reports/eval?page=${page}`)),
+        evalRun: (id) =>
+          guard(async () => {
+            try {
+              return await adminFetch<EvalRunDetail>(token, `/admin/reports/eval/${id}`);
+            } catch (e) {
+              if (e instanceof AdminApiError && (e.status === 404 || e.status === 422)) return null;
+              throw e;
+            }
+          }),
+      };
+    }
+    return {
+      live: false,
+      liveReport: async (query) => demoLiveReport(query, state.now, business.timezone),
+      exportLive: null,
+      evalRuns: async () => ({ page: 1, page_size: 20, total: demoEvalRuns.length, items: demoEvalRuns }),
+      evalRun: async (id) => demoEvalDetail(id),
+    };
+  }, [token, signOut, state.now]);
 }

@@ -382,6 +382,7 @@ def _case_params(case: EvalCaseDef) -> tuple[Any, ...]:
 # Order matters: rows that others point at go last. Foreign keys to these tables are either
 # "on delete set null" or point from tables deleted earlier.
 _RESET_STATEMENTS: Sequence[str] = (
+    "delete from review_actions",
     "delete from question_log",
     "delete from verified_answers",
     "delete from question_groups",

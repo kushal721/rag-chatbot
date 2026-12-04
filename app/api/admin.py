@@ -14,7 +14,8 @@ from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, ValidationError
 
@@ -33,6 +34,7 @@ from app.repo.eval_runs import EvalRun, case_label
 from app.repo.review import AlreadyApprovedError, GroupDetail
 from app.repo.settings import BOT_ENABLED, bot_enabled
 from app.repo.verified import NotActiveError, Revision, VerifiedAnswer
+from app.reports import live_report
 from app.reports.grading import changes
 
 logger = logging.getLogger(__name__)
@@ -371,6 +373,7 @@ async def approve_group(
             question=detail.group.canonical_question,
             review_by=body.review_by,
             repos=repos,
+            at=request.app.state.clock.now(),
         )
     except AlreadyApprovedError:
         raise HTTPException(
@@ -402,7 +405,7 @@ class DocsMissingRequest(BaseModel):
 async def out_of_scope(group_id: uuid.UUID, body: OutOfScopeRequest, request: Request) -> GroupOut:
     repos = _repos(request)
     note = body.note.strip() if body.note and body.note.strip() else None
-    if not await repos.review.mark_out_of_scope(group_id, note):
+    if not await repos.review.mark_out_of_scope(group_id, note, at=request.app.state.clock.now()):
         raise HTTPException(404, "No such question group.")
     return _group_out(await _detail(repos, group_id))
 
@@ -412,7 +415,8 @@ async def docs_missing(group_id: uuid.UUID, body: DocsMissingRequest, request: R
     repos = _repos(request)
     if not body.note.strip():
         raise HTTPException(422, "Say what the documents are missing.")
-    if not await repos.review.mark_docs_missing(group_id, body.note.strip()):
+    at = request.app.state.clock.now()
+    if not await repos.review.mark_docs_missing(group_id, body.note.strip(), at=at):
         raise HTTPException(404, "No such question group.")
     return _group_out(await _detail(repos, group_id))
 
@@ -971,3 +975,76 @@ async def get_eval_run(run_id: uuid.UUID, request: Request) -> EvalRunDetail:
             for r in await repo.results(run_id)
         ],
     )
+
+
+# --- live report (docs/accuracy-reports.md §2) -------------------------------------------------
+
+LIVE_DEFAULT_DAYS = 30
+LIVE_MAX_DAYS = 366
+LIVE_MAX_LAST_N = 10_000
+ReportFormat = Literal["json", "md", "csv"]
+
+
+@router.get("/reports/live", response_model=None)
+async def get_live_report(
+    request: Request,
+    from_: Annotated[date | None, Query(alias="from")] = None,
+    to: date | None = None,
+    last_n: Annotated[int | None, Query(ge=1, le=LIVE_MAX_LAST_N)] = None,
+    format_: Annotated[ReportFormat, Query(alias="format")] = "json",
+) -> Response:
+    """A date range (inclusive days in the business timezone), the last N questions, or by
+    default the last 30 days. `format=md|csv` downloads the report as a file."""
+    repos = _repos(request)
+    settings: Settings = request.app.state.settings
+    business: BusinessConfig = request.app.state.business
+    tz = ZoneInfo(business.timezone)
+    now: datetime = request.app.state.clock.now()
+    if last_n is not None:
+        if from_ is not None or to is not None:
+            raise HTTPException(422, "Give either from and to, or last_n, not both.")
+        rows = await repos.reports.last_log(last_n)
+        period = live_report.last_questions(last_n, rows, now)
+    else:
+        if (from_ is None) != (to is None):
+            raise HTTPException(422, "Give both from and to.")
+        if from_ is None or to is None:
+            to = now.astimezone(tz).date()
+            from_ = to - timedelta(days=LIVE_DEFAULT_DAYS - 1)
+        if from_ > to:
+            raise HTTPException(422, "from must not be after to.")
+        if (to - from_).days + 1 > LIVE_MAX_DAYS:
+            raise HTTPException(422, f"A report covers at most {LIVE_MAX_DAYS} days.")
+        period = live_report.day_range(from_, to, tz)
+        rows = await repos.reports.log_between(period.start, period.end)
+
+    report = live_report.build(
+        period=period,
+        rows=rows,
+        groups=await repos.reports.groups(live_report.asked_groups(rows)),
+        unanswered=await repos.reports.unanswered(live_report.TOP),
+        actions=await repos.reports.review_actions(period.start, period.end),
+        datasets=await repos.live_data.list_datasets(),
+        counts=await repos.reports.freshness(now.astimezone(tz).date()),
+        now=now,
+        tz=tz,
+        stale_days=settings.live_data_stale_days,
+    )
+    if format_ == "json":
+        return JSONResponse(jsonable_encoder(report))
+    name = _report_name(period, now.astimezone(tz).date())
+    if format_ == "md":
+        content, media, ext = live_report.render_markdown(report), "text/markdown", "md"
+    else:
+        content, media, ext = live_report.render_csv(report), "text/csv", "csv"
+    return Response(
+        content=content,
+        media_type=f"{media}; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}.{ext}"'},
+    )
+
+
+def _report_name(period: live_report.Period, today: date) -> str:
+    if period.from_day is not None and period.to_day is not None:
+        return f"live-report-{period.from_day.isoformat()}-to-{period.to_day.isoformat()}"
+    return f"live-report-last-{period.last_n}-{today.isoformat()}"
