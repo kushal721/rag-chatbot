@@ -22,6 +22,7 @@ When something breaks. Start with Render logs (each question logs outcome, laten
 | Users on a shared network (office, hostel) hit the limit | `MAX_QUESTIONS_PER_IP_PER_DAY` too low for a shared IP | Raise it; the session limit still applies |
 | Admin login returns 429 | Too many failed attempts | Wait `ADMIN_LOGIN_WINDOW_MINUTES` or restart the service |
 | Evaluation workflow fails at "Require a separate test database" | `TEST_DATABASE_URL` secret missing | Create a separate Supabase project with pgvector; add the secret. Never use the production URL |
+| Deposit questions always fall back | `booking_terms` missing (added in #76) or an old `booking-policy.md` still indexed | `python scripts/seed_live_data.py data/seed` (adds the data set, keeps the others' rows) and `python scripts/ingest.py data/sample-docs` (new policy version) |
 | Scheduled jobs fail | Missing `API_URL`/`CRON_SECRET` secrets; server asleep | Check repo secrets; jobs include a wake-up step |
 
 ## Before a demo

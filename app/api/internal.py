@@ -4,7 +4,9 @@ Called by `.github/workflows/scheduled.yml`. Without CRON_SECRET they answer `50
 """
 
 import logging
+from datetime import datetime
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -12,8 +14,10 @@ from pydantic import BaseModel
 
 from app.api.admin import _repos
 from app.auth import password_matches
+from app.business import BusinessConfig
 from app.config import Settings
 from app.livedata.sheets import SheetReader, sync_dataset
+from app.privacy import retention_cutoff
 
 logger = logging.getLogger(__name__)
 
@@ -84,3 +88,28 @@ async def sync_sheets(request: Request) -> SyncSheetsOut:
         )
     count = {s: sum(1 for r in results if r.status == s) for s in ("ok", "partial", "failed")}
     return SyncSheetsOut(datasets=results, **count)
+
+
+class CleanupOut(BaseModel):
+    cutoff: datetime  # questions logged before this were deleted
+    deleted_logs: int
+    flagged_verified: int  # active verified answers newly flagged: review date passed
+
+
+@router.post("/cleanup")
+async def cleanup(request: Request) -> CleanupOut:
+    """Daily: delete question_log rows older than LOG_RETENTION_DAYS (groups keep their counts
+    and canonical question) and flag active verified answers past their review_by date."""
+    repos = _repos(request)
+    settings: Settings = request.app.state.settings
+    business: BusinessConfig = request.app.state.business
+    now: datetime = request.app.state.clock.now()
+    cutoff = retention_cutoff(now, settings.log_retention_days)
+    deleted = await repos.cleanup.delete_logs_before(cutoff)
+    today = now.astimezone(ZoneInfo(business.timezone)).date()
+    flagged = await repos.cleanup.flag_review_passed(today)
+    logger.info(
+        "cleanup done",
+        extra={"deleted_logs": deleted, "flagged_verified": flagged, "cutoff": cutoff.isoformat()},
+    )
+    return CleanupOut(cutoff=cutoff, deleted_logs=deleted, flagged_verified=flagged)

@@ -85,6 +85,7 @@ type Action =
   | { type: "approve"; groupId: string; template: string; reviewBy: string | null }
   | { type: "status"; groupId: string; status: "out_of_scope"; note: string | null }
   | { type: "docs_missing"; groupId: string; note: string }
+  | { type: "topic"; groupId: string; topic: string | null }
   | { type: "edit_verified"; id: string; template: string; reviewBy: string | null }
   | { type: "retire"; id: string }
   | { type: "rechecked"; id: string }
@@ -143,6 +144,8 @@ export function reduce(state: AdminState, action: Action): AdminState {
         admin_note: action.note,
         flags: [...g.flags.filter((f) => f !== "thumbs_down" && f !== "docs_missing"), "docs_missing"],
       }));
+    case "topic":
+      return updateGroup(state, action.groupId, (g) => ({ ...g, topic: action.topic }));
     case "edit_verified":
       return updateVerified(state, action.id, (a) => {
         const old = current(a);
@@ -219,10 +222,16 @@ export function reduce(state: AdminState, action: Action): AdminState {
   }
 }
 
+/** Topics are trimmed, single-spaced and lower case, like the API stores them; empty = none. */
+export function normalTopic(topic: string | null): string | null {
+  return (topic ?? "").trim().replace(/\s+/g, " ").toLowerCase() || null;
+}
+
 export type Edits = {
   approve: (groupId: string, template: string, reviewBy: string | null) => void;
   outOfScope: (groupId: string, note: string | null) => void;
   docsMissing: (groupId: string, note: string) => void;
+  setTopic: (groupId: string, topic: string | null) => void;
   editVerified: (id: string, template: string, reviewBy: string | null) => void;
   retire: (id: string) => void;
   rechecked: (id: string) => void;
@@ -270,6 +279,7 @@ export function AdminStoreProvider({ children }: { children: ReactNode }) {
         if (!note.trim()) throw new EditError("Say what the documents are missing.");
         run({ type: "docs_missing", groupId, note });
       },
+      setTopic: (groupId, topic) => run({ type: "topic", groupId, topic: normalTopic(topic) }),
       editVerified: (id, template, reviewBy) => {
         checkTemplate(template);
         run({ type: "edit_verified", id, template, reviewBy });

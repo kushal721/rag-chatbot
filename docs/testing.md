@@ -92,11 +92,14 @@ FastAPI test client with fakes, plus database tests against Postgres + pgvector 
 
 ## 4. Evaluation
 
-See `accuracy-reports.md`. Run locally:
+See `accuracy-reports.md` ("Running it"). It needs `TEST_DATABASE_URL` (a separate Supabase project), `GEMINI_API_KEY` and the LLM key; it calls the real APIs, so it never runs in CI. Run locally:
 
 ```bash
-python -m app.reports.eval_runner --cases data/seed/eval_cases.yaml --report reports/
+python -m app.reports.eval_runner --prepare --cases data/seed/eval_cases.yaml --report reports/
+python -m app.reports.eval_runner --filter docs_fact   # a subset, without reseeding
 ```
+
+CI covers the runner with fakes (`tests/unit/test_eval_runner.py`, `test_grading.py`) and the evaluation tables with the Postgres contract tests.
 
 ## 5. Test data rules
 
