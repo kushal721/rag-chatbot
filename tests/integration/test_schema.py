@@ -13,7 +13,7 @@ from app.repo.migrations import Migration, MigrationError, apply, discover
 TABLES = {
     "documents", "chunks", "question_groups", "verified_answers", "question_log",
     "live_datasets", "live_facts", "live_fact_history", "sheet_sync_log",
-    "eval_cases", "eval_runs", "eval_results", "settings", "schema_migrations",
+    "eval_cases", "eval_runs", "eval_results", "settings", "schema_migrations", "review_actions",
 }  # fmt: skip
 
 
