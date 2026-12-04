@@ -55,7 +55,7 @@ export function recheckReason(answer: VerifiedAnswer, state: AdminState): string
   return null;
 }
 
-/** FR-10: the three review lists. Unanswered: latest confidence < 100, most asked first. */
+/** FR-10 lists. Unanswered: confidence < 100, most asked first; thumbs down: newest first. */
 export function reviewList(state: AdminState, list: ReviewList): QuestionGroup[] {
   const byAsks = (a: QuestionGroup, b: QuestionGroup) =>
     b.ask_count - a.ask_count || b.last_asked.localeCompare(a.last_asked);
@@ -65,7 +65,9 @@ export function reviewList(state: AdminState, list: ReviewList): QuestionGroup[]
       .sort(byAsks);
   }
   if (list === "thumbs_down") {
-    return state.groups.filter((g) => g.flags.includes("thumbs_down")).sort(byAsks);
+    return state.groups
+      .filter((g) => g.flags.includes("thumbs_down"))
+      .sort((a, b) => b.last_asked.localeCompare(a.last_asked));
   }
   return [];
 }
@@ -83,7 +85,7 @@ type Action =
   | { type: "approve"; groupId: string; template: string; reviewBy: string | null }
   | { type: "status"; groupId: string; status: "out_of_scope"; note: string | null }
   | { type: "docs_missing"; groupId: string; note: string }
-  | { type: "clear_flag"; groupId: string }
+  | { type: "topic"; groupId: string; topic: string | null }
   | { type: "edit_verified"; id: string; template: string; reviewBy: string | null }
   | { type: "retire"; id: string }
   | { type: "rechecked"; id: string }
@@ -122,7 +124,7 @@ export function reduce(state: AdminState, action: Action): AdminState {
         ...updateGroup(state, group.id, (g) => ({
           ...g,
           review_status: "approved",
-          flags: g.flags.filter((f) => f !== "thumbs_down"),
+          flags: g.flags.filter((f) => f !== "thumbs_down" && f !== "docs_missing"),
           verified_answer_id: id,
         })),
         verified: [...state.verified, answer],
@@ -138,16 +140,12 @@ export function reduce(state: AdminState, action: Action): AdminState {
     case "docs_missing":
       return updateGroup(state, action.groupId, (g) => ({
         ...g,
-        review_status: "no_action",
+        review_status: "needs_review", // stays in the queue until the documents are updated
         admin_note: action.note,
         flags: [...g.flags.filter((f) => f !== "thumbs_down" && f !== "docs_missing"), "docs_missing"],
       }));
-    case "clear_flag":
-      return updateGroup(state, action.groupId, (g) => ({
-        ...g,
-        review_status: (g.latest_confidence ?? 0) < 100 ? g.review_status : "no_action",
-        flags: g.flags.filter((f) => f !== "thumbs_down"),
-      }));
+    case "topic":
+      return updateGroup(state, action.groupId, (g) => ({ ...g, topic: action.topic }));
     case "edit_verified":
       return updateVerified(state, action.id, (a) => {
         const old = current(a);
@@ -168,11 +166,19 @@ export function reduce(state: AdminState, action: Action): AdminState {
           ],
         };
       });
-    case "retire":
-      return updateVerified(state, action.id, (a) => ({
+    case "retire": {
+      const retired = updateVerified(state, action.id, (a) => ({
         ...a,
         versions: [...a.versions.slice(0, -1), { ...current(a), status: "retired" }],
       }));
+      const groupId = state.verified.find((a) => a.id === action.id)?.group_id;
+      // The question has no answer any more: back to the review queue.
+      return groupId
+        ? updateGroup(retired, groupId, (g) =>
+            g.review_status === "approved" ? { ...g, review_status: "needs_review" } : g,
+          )
+        : retired;
+    }
     case "rechecked":
       return updateVerified(state, action.id, (a) => ({
         ...a,
@@ -216,11 +222,16 @@ export function reduce(state: AdminState, action: Action): AdminState {
   }
 }
 
+/** Topics are trimmed, single-spaced and lower case, like the API stores them; empty = none. */
+export function normalTopic(topic: string | null): string | null {
+  return (topic ?? "").trim().replace(/\s+/g, " ").toLowerCase() || null;
+}
+
 export type Edits = {
   approve: (groupId: string, template: string, reviewBy: string | null) => void;
   outOfScope: (groupId: string, note: string | null) => void;
   docsMissing: (groupId: string, note: string) => void;
-  clearFlag: (groupId: string) => void;
+  setTopic: (groupId: string, topic: string | null) => void;
   editVerified: (id: string, template: string, reviewBy: string | null) => void;
   retire: (id: string) => void;
   rechecked: (id: string) => void;
@@ -268,7 +279,7 @@ export function AdminStoreProvider({ children }: { children: ReactNode }) {
         if (!note.trim()) throw new EditError("Say what the documents are missing.");
         run({ type: "docs_missing", groupId, note });
       },
-      clearFlag: (groupId) => run({ type: "clear_flag", groupId }),
+      setTopic: (groupId, topic) => run({ type: "topic", groupId, topic: normalTopic(topic) }),
       editVerified: (id, template, reviewBy) => {
         checkTemplate(template);
         run({ type: "edit_verified", id, template, reviewBy });

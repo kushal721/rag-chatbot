@@ -12,109 +12,109 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #1 chore: project skeleton, settings and green CI
 `type:task` `area:ci` `priority:must` · NFR-7
-- [ ] Layout from `AGENTS.md` §3 with empty modules; `GET /health` + test
-- [ ] `app/config.py` covering every `.env.example` variable (typed, defaults from docs)
-- [ ] Dependencies installed and pinned in `requirements*.txt`
-- [ ] ruff, mypy, pytest pass locally and in CI; branch protection on `main`
+- [x] Layout from `AGENTS.md` §3 with empty modules; `GET /health` + test
+- [x] `app/config.py` covering every `.env.example` variable (typed, defaults from docs)
+- [x] Dependencies installed and pinned in `requirements*.txt`
+- [x] ruff, mypy, pytest pass locally and in CI; branch protection on `main`
 
 ### #2 chore: database schema, migrations and repo layer
 `type:task` `area:db` `priority:must` · `architecture.md` §3
-- [ ] `db/migrations/001_init.sql`: `create extension vector`, all tables, indexes (HNSW, GIN), constraints
-- [ ] `scripts/migrate.py` with `schema_migrations`
-- [ ] `app/repo/` protocols + Postgres implementations; `tests/fakes.py` `FakeRepo`
+- [x] `db/migrations/001_init.sql`: `create extension vector`, all tables, indexes (HNSW, GIN), constraints
+- [x] `scripts/migrate.py` with `schema_migrations`
+- [x] `app/repo/` protocols + Postgres implementations; `tests/fakes.py` `FakeRepo`
 
 ### #3 feat: business config loader
 `type:feature` `area:pipeline` `priority:must` `good-first-ai-task` · NFR-9
-- [ ] Pydantic model for `app/business.json` incl. `live_field_triggers` and `entities` (no alias claimed by two entities); startup fails clearly on invalid config; tests
+- [x] Pydantic model for `app/business.json` incl. `live_field_triggers` and `entities` (no alias claimed by two entities); startup fails clearly on invalid config; tests
 
 ### #4 feat: privacy masking and session rate limit
 `type:feature` `area:pipeline` `priority:must` `good-first-ai-task` · FR-25, NFR-4
-- [ ] `privacy.mask()` for emails and phone numbers (Nepali + international); tests
-- [ ] Rate limits per session and per client (`client_hash` = HMAC of IP, `CLIENT_HASH_SECRET`) per day from `question_log` (`answer-pipeline.md` §10); tests
+- [x] `privacy.mask()` for emails and phone numbers (Nepali + international); tests
+- [x] Rate limits per session and per client (`client_hash` = HMAC of IP, `CLIENT_HASH_SECRET`) per day from `question_log` (`answer-pipeline.md` §10); tests
 
 ## v0.2 Knowledge
 
 ### #5 feat: embeddings client
 `type:feature` `area:ingest` `priority:must` · ADR-0003
-- [ ] `embeddings.embed(texts, task)` for Gemini with `EMBEDDING_DIM`; batching; retry on 429; respx tests
-- [ ] `FakeEmbedder` (deterministic)
+- [x] `embeddings.embed(texts, task)` for Gemini with `EMBEDDING_DIM`; batching; retry on 429; respx tests
+- [x] `FakeEmbedder` (deterministic)
 
 ### #6 feat: document parsing
 `type:feature` `area:ingest` `priority:must`
-- [ ] PDF (pages), Markdown (front matter: slug, title, effective_date, valid_until), TXT; size/type checks; tests
+- [x] PDF (pages), Markdown (front matter: slug, title, effective_date, valid_until), TXT; size/type checks; tests
 
 ### #7 feat: heading-aware chunking
 `type:feature` `area:ingest` `priority:must` · `architecture.md` §2
-- [ ] Heading split → paragraph packing ~350 tokens, ~50 overlap; tables/lists never split; heading path; ≥ 90 % coverage
+- [x] Heading split → paragraph packing ~350 tokens, ~50 overlap; tables/lists never split; heading path; ≥ 90 % coverage
 
 ### #8 docs: write the sample documents
 `type:docs` `area:ingest` `priority:must`
-- [ ] All files listed in `data/sample-docs/README.md`, following its rules (no prices/dates in documents)
+- [x] All files listed in `data/sample-docs/README.md`, following its rules (no prices/dates in documents)
 
 ### #9 feat: ingestion with versioning
 `type:feature` `area:ingest` `priority:must` · FR-13
-- [ ] Parse → chunk → embed → store; same slug = new version, old chunks deleted, old doc `superseded`
-- [ ] Linked verified answers → `needs_recheck` (`document_updated`)
-- [ ] `scripts/ingest.py <folder>`; tests with fakes
+- [x] Parse → chunk → embed → store; same slug = new version, old chunks deleted, old doc `superseded`
+- [x] Linked verified answers → `needs_recheck` (`document_updated`)
+- [x] `scripts/ingest.py <folder>`; tests with fakes
 
 ### #10 feat: hybrid retrieval
 `type:feature` `area:pipeline` `priority:must` · `answer-pipeline.md` §3
-- [ ] Vector + full-text candidates, RRF (k=60), top K; excludes retired/expired docs; source IDs `D#`; tests
-- [ ] `scripts/similarity_report.py` + threshold calibration per `answer-pipeline.md` §2.1; measured table and calibrated defaults committed
+- [x] Vector + full-text candidates, RRF (k=60), top K; excludes retired/expired docs; source IDs `D#`; tests
+- [x] `scripts/similarity_report.py` + threshold calibration per `answer-pipeline.md` §2.1; measured table and calibrated defaults committed
 
 ## v0.3 Answer engine
 
 ### #11 feat: LLM client
 `type:feature` `area:pipeline` `priority:must` · ADR-0002
-- [ ] `llm.chat(messages, tools, json=True)` for Groq and Gemini; timeout; one retry; typed errors; respx tests
+- [x] `llm.chat(messages, tools, json=True)` for Groq and Gemini; timeout; one retry; typed errors; respx tests
 
 ### #12 feat: live data service, seed and LLM tools
 `type:feature` `area:livedata` `priority:must` · FR-7, `live-data.md`
-- [ ] Data sets with typed fields; rows; history; staleness
-- [ ] `scripts/seed_live_data.py data/seed` creates the 4 demo data sets
-- [ ] Tools `list_live_datasets`, `get_live_facts` returning `L#` sources; tests
+- [x] Data sets with typed fields; rows; history; staleness
+- [x] `scripts/seed_live_data.py data/seed` creates the demo data sets (4, then `booking_terms` in #76)
+- [x] Tools `list_live_datasets`, `get_live_facts` returning `L#` sources; tests
 
 ### #13 feat: generation step
 `type:feature` `area:pipeline` `priority:must` · FR-2
-- [ ] Load prompt from `docs/prompts/answer-prompt.md`; sources block; tool loop (max rounds); JSON schema validation; one retry on invalid JSON; tests with `FakeLLM`
+- [x] Load prompt from `docs/prompts/answer-prompt.md`; sources block; tool loop (max rounds); JSON schema validation; one retry on invalid JSON; tests with `FakeLLM`
 
 ### #14 feat: safety checks SC-1..SC-3
 `type:feature` `area:pipeline` `priority:must` · FR-3, ADR-0004
-- [ ] Pure functions per `answer-pipeline.md` §5 incl. number/date/currency normalisation
-- [ ] SC-3 live-question detection with `live_field_triggers` (whole-word phrases); false-positive tests
-- [ ] Final confidence = min(LLM, caps); never raises; ≥ 90 % coverage with the cases in `testing.md`
+- [x] Pure functions per `answer-pipeline.md` §5 incl. number/date/currency normalisation
+- [x] SC-3 live-question detection with `live_field_triggers` (whole-word phrases); false-positive tests
+- [x] Final confidence = min(LLM, caps); never raises; ≥ 90 % coverage with the cases in `testing.md`
 
 ### #15 feat: verified answers core
 `type:feature` `area:pipeline` `priority:must` · FR-6, FR-14, ADR-0005
-- [ ] Search active, non-expired answers; direct vs context thresholds
-- [ ] Entity guard `pipeline/entities.py` (ADR-0008) applied to direct and context matches
-- [ ] Context verified answers: placeholders filled before the LLM, values added as `L#` sources
-- [ ] `validate_template` (no literal live values) + auto-conversion helper
-- [ ] Placeholder parse/fill with format + "as of"; unresolved → `needs_recheck` and continue
-- [ ] Versioning in repo (new version supersedes); tests
+- [x] Search active, non-expired answers; direct vs context thresholds
+- [x] Entity guard `pipeline/entities.py` (ADR-0008) applied to direct and context matches
+- [x] Context verified answers: placeholders filled before the LLM, values added as `L#` sources
+- [x] `validate_template` (no literal live values) + auto-conversion helper
+- [x] Placeholder parse/fill with format + "as of"; unresolved → `needs_recheck` and continue
+- [x] Versioning in repo (new version supersedes); tests
 
 ### #16 feat: fallback, clarification and related questions
 `type:feature` `area:pipeline` `priority:must` · FR-4, FR-5
-- [ ] Templates from `business.json`; up to 3 related questions; limit/error messages; tests
+- [x] Templates from `business.json`; up to 3 related questions; limit/error messages; tests
 
 ### #17 feat: answer pipeline and POST /chat
 `type:feature` `area:pipeline` `priority:must` · FR-1, NFR-6
-- [ ] Orchestrate steps 0–6; skip LLM when no relevant context
-- [ ] Public response exactly as `api.md` (no confidence/draft/checks — test asserts absence)
-- [ ] `GET /suggestions`; CORS
+- [x] Orchestrate steps 0–6; skip LLM when no relevant context
+- [x] Public response exactly as `api.md` (no confidence/draft/checks — test asserts absence)
+- [x] `GET /suggestions`; CORS
 
 ### #18 feat: logging and question groups
 `type:feature` `area:pipeline` `priority:must` · FR-8, FR-9, ADR-0007
-- [ ] Background insert into `question_log` (draft always saved, masked text, checks JSON, `public_id`)
-- [ ] Group upsert at `GROUP_SIMILARITY_THRESHOLD` (0.75) + entity guard `same`: `ask_count`, latest answer/confidence/outcome, review status rules; tests
+- [x] Background insert into `question_log` (draft always saved, masked text, checks JSON, `public_id`)
+- [x] Group upsert at `GROUP_SIMILARITY_THRESHOLD` (0.75) + entity guard `same`: `ask_count`, latest answer/confidence/outcome, review status rules; tests
 
 ### #19 feat: feedback endpoint
 `type:feature` `area:pipeline` `priority:must` · FR-12
-- [ ] `POST /feedback`; 👎 → group `thumbs_down` + `needs_review`; 24 h window; tests
+- [x] `POST /feedback`; 👎 → group `thumbs_down` + `needs_review`; 24 h window; tests
 
 ### #20 feat: chat UI
 `type:feature` `area:web` `priority:must` · FR-22, NFR-10
-- [ ] `web/` React + Vite + TS; business website (trek pages from `data/sample-docs`, no prices) with a bottom-right chat widget; chat, starter questions, sources panel (document/page/snippet, "Verified answer", live "as of"), 👍/👎, fallback with related questions, privacy notice; mobile + keyboard accessible
+- [x] `web/` React + Vite + TS; business website (trek pages from `data/sample-docs`, no prices) with a bottom-right chat widget; chat, starter questions, sources panel (document/page/snippet, "Verified answer", live "as of"), 👍/👎, fallback with related questions, privacy notice; mobile + keyboard accessible
 - [ ] Deployed to Vercel; release v0.3.0
 
 ## v0.4 Admin
@@ -125,67 +125,73 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #22 feat: review queue and actions
 `type:feature` `area:admin` `priority:must` · FR-10, FR-11
-- [ ] Three lists per `answer-pipeline.md` §4 (unanswered sorted by ask_count)
-- [ ] Group detail with draft, sources, checks, reason, recent questions
-- [ ] Approve / edit & approve (→ verified answer v1 + eval case; live literals auto-converted, leftovers → 422), out of scope, docs missing; tests
+- [x] Three lists per `answer-pipeline.md` §4 (unanswered sorted by ask_count)
+- [x] Group detail with draft, sources, checks, reason, recent questions
+- [x] Approve / edit & approve (→ verified answer v1 + eval case; live literals auto-converted, leftovers → 422), out of scope, docs missing; tests
 
 ### #23 feat: verified answers management API
 `type:feature` `area:admin` `priority:must` · FR-14
-- [ ] List, history, edit = new version, retire, mark rechecked; template validation on save (placeholders resolve, no literal live values); tests
+- [x] List, history, edit = new version, retire, mark rechecked; template validation on save (placeholders resolve, no literal live values); tests
 
 ### #24 feat: documents management API
 `type:feature` `area:admin` `priority:must` · FR-13
-- [ ] Upload / new version (multipart), list with chunk counts, retire; triggers ingestion; tests
+- [x] Upload / new version (multipart), list with chunk counts, retire; triggers ingestion; tests
 
 ### #25 feat: live data management API
 `type:feature` `area:livedata` `priority:must` · FR-15, FR-17
-- [ ] Data set create; row CRUD (409 when sheet-linked); history; CSV import (dry run) / export; stale flag
-- [ ] Change propagation: dependent groups → `latest_answer_stale`; tests
+- [x] Data set create; row CRUD (409 when sheet-linked); history; CSV import (dry run) / export; stale flag
+- [x] Change propagation: dependent groups → `latest_answer_stale`; tests
 
 ### #26 feat: Google Sheet link and sync
 `type:feature` `area:livedata` `priority:should` · FR-16, ADR-0006
-- [ ] Link (test sync first), column map, one-way sync with validation + diff + history, sync log, unlink
-- [ ] `POST /internal/sync-sheets` (CRON_SECRET); `scheduled.yml` every 15 min; tests with `FakeSheets`
+- [x] Link (test sync first), column map, one-way sync with validation + diff + history, sync log, unlink
+- [x] `POST /internal/sync-sheets` (CRON_SECRET); `scheduled.yml` every 15 min; tests with `FakeSheets`
 
 ### #27 feat: admin UI
 `type:feature` `area:web` `priority:must` · FR-23
 - [x] `/admin` shell, login, view-only demo with sample data (ADR-0010); review queue (3 tabs), group detail + actions, verified answers (history), documents, live data table + history
-- [ ] Connect each page to its API as #22–#26 land; CSV import/export, sheet link + sync log, document upload, settings
+- [x] Connect each page to its API as #22–#26 land; CSV import/export, sheet link + sync log, document upload
+- [x] Settings page (bot on/off, read-only server configuration)
 - [ ] Release v0.4.0
 
 ## v0.5 Reports
 
 ### #28 feat: evaluation cases
 `type:feature` `area:reports` `priority:must` · FR-19
-- [ ] `data/seed/eval_cases.yaml` with ≥ 60 cases across the categories in `accuracy-reports.md`
-- [ ] `scripts/seed_eval.py`; approved verified answers auto-create cases (from #22)
-- [ ] `data/seed/verified_answers.yaml` (placeholders, no literal live values) for the `verified` category
+- [x] `data/seed/eval_cases.yaml` with ≥ 60 cases across the categories in `accuracy-reports.md`
+- [x] `scripts/seed_eval.py`; approved verified answers auto-create cases (from #22)
+- [x] `data/seed/verified_answers.yaml` (placeholders, no literal live values) for the `verified` category
 
 ### #29 feat: evaluation runner and report
 `type:feature` `area:reports` `priority:must` · FR-18
-- [ ] Runs real pipeline with fixed clock; grading table; draft grading for blocked 100s; metrics incl. both calibrations; per category; vs previous run
-- [ ] Saves `eval_runs`/`eval_results`; writes `reports/eval-YYYY-MM-DD.md`; `eval.yml` (manual + weekly)
-- [ ] Uses only `TEST_DATABASE_URL` (refuses otherwise); `--prepare` migrates, wipes and reseeds per `accuracy-reports.md` "Test database"
-- [ ] Admin endpoints to list/view runs
+- [x] Runs real pipeline with fixed clock; grading table; draft grading for blocked 100s; metrics incl. both calibrations; per category; vs previous run
+- [x] Saves `eval_runs`/`eval_results`; writes `reports/eval-YYYY-MM-DD.md`; `eval.yml` (manual + weekly)
+- [x] Uses only `TEST_DATABASE_URL` (refuses otherwise); `--prepare` migrates, wipes and reseeds per `accuracy-reports.md` "Test database"
+- [x] Admin endpoints to list/view runs (runs published from the test database with `--publish`)
+- [x] Cases created by approval copied from production by `--prepare` and published back by id (#77)
 
 ### #30 feat: live reports
 `type:feature` `area:reports` `priority:must` · FR-20
-- [ ] Date range or last N; all sections in `accuracy-reports.md` §2; Markdown/CSV export; admin UI page
+- [x] Date range or last N; all sections in `accuracy-reports.md` §2; Markdown/CSV export; admin UI page
+- [x] Review decisions recorded with their time (`review_actions`, migration 002) for the Review section
 
 ### #31 feat: business insights
 `type:feature` `area:reports` `priority:should` · FR-21
-- [ ] Top questions + trend, unmet demand, topics, busiest hours, weekly fallback rate; admin UI page
+- [x] Top questions + trend, unmet demand, topics, busiest hours, weekly fallback rate; admin UI page
+- [x] Admin-set topics (`PATCH /admin/groups/{id}`)
+- [ ] LLM topic suggestions (needs a job and prompt spec)
 
 ### #32 feat: retention cleanup and re-check flags
 `type:feature` `area:admin` `priority:must` · NFR-4
-- [ ] `POST /internal/cleanup`: delete old logs (groups keep counts), flag verified answers past `review_by`; daily in `scheduled.yml`
+- [x] `POST /internal/cleanup`: delete old logs (groups keep counts), flag verified answers past `review_by`; daily in `scheduled.yml`
 - [ ] Release v0.5.0
 
 ## v1.0 Portfolio
 
 ### #33 docs: final README, demo video and portfolio entry
 `type:docs` `priority:must`
-- [ ] README with demo GIF/video, live link, latest evaluation numbers, architecture image
+- [ ] README with demo GIF/video, live link, latest evaluation numbers, architecture image (architecture image, admin and evaluation sections done; links, numbers and GIF wait for the deployment)
+- [x] Video script: `docs/demo-video.md`
 - [ ] 60–90 s video: sourced answer → fallback → admin review → approve → answered; price change in admin → new answer
 
 ### #34 chore: release v1.0.0

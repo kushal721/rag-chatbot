@@ -432,6 +432,7 @@
 }
 
 .field input,
+.field select,
 .field textarea {
   padding: 0.55rem 0.7rem;
   border: 1.5px solid var(--line);
@@ -596,4 +597,144 @@ del {
 
 .admin .breadcrumb a {
   color: var(--navy);
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+
+.issues ul {
+  margin: 0 0 0.8rem;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.3rem;
+}
+
+.tabs__tab--button {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tabs__tab--button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.panel__subtitle {
+  font-size: 0.95rem;
+  margin: 1rem 0 0.4rem;
+}
+
+fieldset.field {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.8rem;
+}
+
+/* Reports (#30) */
+.report-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.report-form .field {
+  margin: 0;
+}
+
+.report-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: 0.75rem;
+  margin: 0 0 0.75rem;
+}
+
+.stat {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.stat__label {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.stat__value {
+  margin: 0.15rem 0 0;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.day-bars th {
+  width: 8rem;
+  white-space: nowrap;
+}
+
+.day-bars .num {
+  width: 3.5rem;
+}
+
+.day-bars__bar-cell {
+  width: 100%;
+}
+
+.day-bars__bar {
+  display: block;
+  height: 0.6rem;
+  min-width: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+/* Insights (#31) */
+.trend {
+  font-weight: 700;
+}
+
+.trend--up,
+.trend--new {
+  color: var(--ok);
+}
+
+.trend--down {
+  color: var(--accent-dark);
+}
+
+.trend--same {
+  color: var(--muted);
+}
+
+.unmet li {
+  margin-bottom: 0.5rem;
+}
+
+.inline-form {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.inline-form input {
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
 }

@@ -21,34 +21,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run as a plain s
 
 from app.config import Settings
 from app.embeddings import Embedder, EmbeddingError, create_embedder
+from app.ingest.folder import document_files, load_documents
 from app.ingest.index import IngestError, IngestResult, ingest_document
-from app.ingest.parse import ParseError, document_kind
 from app.repo.db import create_pool
 from app.repo.documents import DocumentsRepo, PgDocumentsRepo
 
-
-def document_files(folder: Path) -> list[Path]:
-    """Supported files directly in `folder`, sorted by name."""
-    files = []
-    for path in sorted(folder.iterdir()):
-        if not path.is_file() or path.name.startswith(".") or path.stem.upper() == "README":
-            continue
-        try:
-            document_kind(path.name)
-        except ParseError:
-            continue
-        files.append(path)
-    return files
-
-
-def load_documents(folder: Path) -> list[tuple[str, bytes]]:
-    """(filename, bytes) for each document file. Raises ValueError with a message to print."""
-    if not folder.is_dir():
-        raise ValueError(f"{folder} is not a folder.")
-    files = document_files(folder)
-    if not files:
-        raise ValueError(f"No .pdf, .md or .txt documents in {folder}.")
-    return [(path.name, path.read_bytes()) for path in files]
+__all__ = ["document_files", "ingest_folder", "load_documents", "run"]
 
 
 def _describe(result: IngestResult) -> str:

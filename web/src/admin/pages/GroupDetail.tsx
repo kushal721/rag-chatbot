@@ -2,14 +2,34 @@ import { useState } from "react";
 import { usePageTitle } from "../../pages/usePageTitle";
 import { Link } from "../../router";
 import { fillTemplate } from "../liveData";
-import { useAdminStore } from "../store";
+import { AdminApiError, TemplateIssuesError, type TemplateIssue } from "../api";
+import { useLoad, useReviewSource } from "../source";
+import { EditError, useAdminStore } from "../store";
 import type { QuestionGroup } from "../types";
-import { Confidence, EditButton, Feedback, Panel, Status, Time, useEdit } from "../ui";
+import { Confidence, EditButton, Panel, Status, Time } from "../ui";
 
 export function GroupDetail({ id }: { id: string }) {
-  const { state } = useAdminStore();
-  const group = state.groups.find((g) => g.id === id);
-  usePageTitle(`${group?.canonical_question ?? "Not found"} · Admin`);
+  const source = useReviewSource();
+  const loaded = useLoad(() => source.group(id), [source, id]);
+  const group = loaded.data;
+  usePageTitle(`${group?.canonical_question ?? "Question"} · Admin`);
+  if (loaded.error) {
+    return (
+      <p className="form-error" role="alert">
+        {loaded.error}{" "}
+        <button type="button" className="link-button" onClick={loaded.reload}>
+          Try again
+        </button>
+      </p>
+    );
+  }
+  if (loaded.loading && !group) {
+    return (
+      <p className="muted" role="status">
+        Loading…
+      </p>
+    );
+  }
   if (!group) {
     return (
       <>
@@ -53,18 +73,18 @@ export function GroupDetail({ id }: { id: string }) {
             <Time iso={group.last_asked} />
           </dd>
         </div>
-        {group.topic && (
-          <div>
-            <dt>Topic</dt>
-            <dd>{group.topic}</dd>
-          </div>
-        )}
+        <div>
+          <dt>Topic</dt>
+          <dd>
+            <TopicEditor key={group.topic ?? ""} group={group} onChange={loaded.reload} />
+          </dd>
+        </div>
       </dl>
       {group.admin_note && <p className="note">Note: {group.admin_note}</p>}
 
       <div className="detail-grid">
         <LatestAnswer group={group} />
-        <Actions key={group.review_status + group.flags.join()} group={group} />
+        <Actions key={group.review_status + group.flags.join()} group={group} onChange={loaded.reload} />
       </div>
 
       <Panel title="Recent questions in this group">
@@ -162,22 +182,50 @@ function LatestAnswer({ group }: { group: QuestionGroup }) {
 
 const draftTemplate = (answer: string | null) => (answer ?? "").replace(/\s*\[[DVL]\d+\]/g, "");
 
-function Actions({ group }: { group: QuestionGroup }) {
-  const { state, edits } = useAdminStore();
-  const [template, setTemplate] = useState(draftTemplate(group.latest_answer));
+function Actions({ group, onChange }: { group: QuestionGroup; onChange: () => void }) {
+  const { state } = useAdminStore();
+  const source = useReviewSource();
+  const draft = draftTemplate(group.latest_answer);
+  const [template, setTemplate] = useState(draft);
   const [reviewBy, setReviewBy] = useState("");
   const [note, setNote] = useState(group.admin_note ?? "");
-  const { error, done, run } = useEdit();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [issues, setIssues] = useState<TemplateIssue[]>([]);
   const preview = fillTemplate(template, state.datasets);
+
+  const act = async (f: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    setIssues([]);
+    try {
+      await f();
+      onChange();
+    } catch (e) {
+      if (e instanceof TemplateIssuesError) setIssues(e.issues);
+      else if (e instanceof EditError || e instanceof AdminApiError) setError(e.message);
+      else throw e;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Unchanged draft: the API converts its live values to placeholders itself.
+  const approve = () =>
+    act(() => source.approve(group.id, template.trim() === draft.trim() && draft ? null : template, reviewBy || null));
+
+  const applySuggestion = (issue: TemplateIssue) => {
+    const at = template.indexOf(issue.text);
+    if (at < 0 || issue.suggestion === null) return;
+    setTemplate(template.slice(0, at) + issue.suggestion + template.slice(at + issue.text.length));
+    setIssues(issues.filter((i) => i !== issue));
+  };
 
   if (group.review_status === "approved" && group.verified_answer_id) {
     return (
       <Panel title="Approved">
-        <p>
-          This question is answered by a verified answer.{" "}
-          <Link to={`/admin/verified/${group.verified_answer_id}`}>Open the verified answer</Link>
-        </p>
-        <Feedback error={error} done={done} />
+        <p>This question now gets a verified answer, word for word.</p>
+        <Link to={`/admin/verified/${group.verified_answer_id}`}>Open the verified answer</Link>
       </Panel>
     );
   }
@@ -193,7 +241,7 @@ function Actions({ group }: { group: QuestionGroup }) {
           placeholder="Write the answer. Live values as placeholders, e.g. {trek_prices.price_usd:abc|usd}"
         />
       </label>
-      {template.trim() && (
+      {!source.live && template.trim() && (
         <div className="preview">
           <span className="preview__label">Visitors will see</span>
           <p>{preview.text}</p>
@@ -202,16 +250,34 @@ function Actions({ group }: { group: QuestionGroup }) {
           )}
         </div>
       )}
+      {source.live && template.trim() === draft.trim() && draft && (
+        <p className="muted small">Prices, dates and other live values in the draft become placeholders when you approve.</p>
+      )}
       <label className="field field--inline">
         <span className="field__label">Review by (optional)</span>
         <input type="date" value={reviewBy} onChange={(e) => setReviewBy(e.target.value)} />
       </label>
+      {issues.length > 0 && (
+        <div className="issues" role="alert">
+          <p className="form-error">Live values must be placeholders, so they stay current:</p>
+          <ul>
+            {issues.map((issue, i) => (
+              <li key={i}>
+                <q>{issue.text}</q> {issue.message}.{" "}
+                {issue.suggestion ? (
+                  <button type="button" className="link-button" onClick={() => applySuggestion(issue)}>
+                    Use {issue.suggestion}
+                  </button>
+                ) : (
+                  <span className="muted">Remove it, or write a placeholder.</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="actions">
-        <EditButton
-          onClick={() =>
-            run(() => edits.approve(group.id, template, reviewBy || null), "Approved: verified answer v1 created.")
-          }
-        >
+        <EditButton disabled={busy} onClick={approve}>
           Approve answer
         </EditButton>
       </div>
@@ -222,26 +288,88 @@ function Actions({ group }: { group: QuestionGroup }) {
       <div className="actions">
         <EditButton
           className="button button--ghost"
-          onClick={() => run(() => edits.outOfScope(group.id, note || null), "Marked out of scope.")}
+          disabled={busy}
+          onClick={() => act(() => source.outOfScope(group.id, note.trim() || null))}
         >
           Out of scope
         </EditButton>
         <EditButton
           className="button button--ghost"
-          onClick={() => run(() => edits.docsMissing(group.id, note), "Marked: documents are missing this.")}
+          disabled={busy}
+          onClick={() =>
+            note.trim()
+              ? act(() => source.docsMissing(group.id, note.trim()))
+              : setError("Say what the documents are missing.")
+          }
         >
           Docs missing info
         </EditButton>
-        {group.flags.includes("thumbs_down") && (
-          <EditButton
-            className="button button--ghost"
-            onClick={() => run(() => edits.clearFlag(group.id), "👎 flag cleared.")}
-          >
-            Answer is fine: clear 👎
-          </EditButton>
-        )}
       </div>
-      <Feedback error={error} done={done} />
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
     </Panel>
+  );
+}
+
+/** The group's topic, for Insights: shown, and editable when signed in. */
+function TopicEditor({ group, onChange }: { group: QuestionGroup; onChange: () => void }) {
+  const source = useReviewSource();
+  const [editing, setEditing] = useState(false);
+  const [topic, setTopic] = useState(group.topic ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    try {
+      await source.setTopic(group.id, topic);
+      setEditing(false);
+      setError(null);
+      onChange();
+    } catch (e) {
+      if (e instanceof EditError || e instanceof AdminApiError) setError(e.message);
+      else throw e;
+    }
+  };
+  if (!editing) {
+    return (
+      <>
+        {group.topic ?? <span className="muted">none</span>}{" "}
+        <EditButton className="link-button" onClick={() => setEditing(true)}>
+          {group.topic ? "Change" : "Add a topic"}
+        </EditButton>
+      </>
+    );
+  }
+  return (
+    <form
+      className="inline-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <label className="visually-hidden" htmlFor={`topic-${group.id}`}>
+        Topic
+      </label>
+      <input
+        id={`topic-${group.id}`}
+        value={topic}
+        maxLength={40}
+        placeholder="e.g. prices"
+        onChange={(e) => setTopic(e.target.value)}
+      />
+      <button type="submit" className="button button--primary button--small">
+        Save topic
+      </button>
+      <button type="button" className="button button--ghost button--small" onClick={() => setEditing(false)}>
+        Cancel
+      </button>
+      {error && (
+        <span className="form-error" role="alert">
+          {error}
+        </span>
+      )}
+    </form>
   );
 }
