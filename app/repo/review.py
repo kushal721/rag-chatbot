@@ -91,6 +91,9 @@ class NewEvalCase:
     expected_outcome: str = "answer"
 
 
+ReviewAction = Literal["approved", "out_of_scope", "docs_missing"]
+
+
 class AlreadyApprovedError(Exception):
     """The group already has an active verified answer; edit that one instead."""
 
@@ -112,17 +115,30 @@ class ReviewRepo(Protocol):
     async def group_detail(self, group_id: uuid.UUID, *, recent: int) -> GroupDetail | None: ...
 
     async def approve(
-        self, group_id: uuid.UUID, answer: NewVerifiedAnswer, case: NewEvalCase
+        self,
+        group_id: uuid.UUID,
+        answer: NewVerifiedAnswer,
+        case: NewEvalCase,
+        *,
+        edited: bool,
+        at: datetime,
     ) -> uuid.UUID | None:
-        """Verified answer v1 + group `approved` + eval case; the verified answer's id, or
+        """Verified answer v1 + group `approved` + eval case + a `review_actions` row (`edited`:
+        the admin changed the draft); the verified answer's id, or
         None if the group doesn't exist. `answer.embedding` is ignored (the group's is used).
         Raises AlreadyApprovedError."""
         ...
 
-    async def mark_out_of_scope(self, group_id: uuid.UUID, note: str | None) -> bool: ...
+    async def mark_out_of_scope(
+        self, group_id: uuid.UUID, note: str | None, *, at: datetime
+    ) -> bool:
+        """Status `out_of_scope` and the note, recorded in `review_actions`. False if no such
+        group."""
+        ...
 
-    async def mark_docs_missing(self, group_id: uuid.UUID, note: str) -> bool:
-        """Status `needs_review`, flag `docs_missing`, the note. False if no such group."""
+    async def mark_docs_missing(self, group_id: uuid.UUID, note: str, *, at: datetime) -> bool:
+        """Status `needs_review`, flag `docs_missing`, the note, recorded in `review_actions`.
+        False if no such group."""
         ...
 
 
@@ -293,7 +309,13 @@ class PgReviewRepo:
         return GroupDetail(group, latest, asked)
 
     async def approve(
-        self, group_id: uuid.UUID, answer: NewVerifiedAnswer, case: NewEvalCase
+        self,
+        group_id: uuid.UUID,
+        answer: NewVerifiedAnswer,
+        case: NewEvalCase,
+        *,
+        edited: bool,
+        at: datetime,
     ) -> uuid.UUID | None:
         async with self._pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
@@ -358,10 +380,13 @@ class PgReviewRepo:
                     verified_id,
                 ),
             )
+            await _record(conn, group_id, "approved", edited, at)
         return verified_id
 
-    async def mark_out_of_scope(self, group_id: uuid.UUID, note: str | None) -> bool:
-        async with self._pool.connection() as conn:
+    async def mark_out_of_scope(
+        self, group_id: uuid.UUID, note: str | None, *, at: datetime
+    ) -> bool:
+        async with self._pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 """
                 update question_groups set
@@ -373,10 +398,13 @@ class PgReviewRepo:
                 """,
                 (note, group_id),
             )
-            return await cur.fetchone() is not None
+            if await cur.fetchone() is None:
+                return False
+            await _record(conn, group_id, "out_of_scope", None, at)
+            return True
 
-    async def mark_docs_missing(self, group_id: uuid.UUID, note: str) -> bool:
-        async with self._pool.connection() as conn:
+    async def mark_docs_missing(self, group_id: uuid.UUID, note: str, *, at: datetime) -> bool:
+        async with self._pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 """
                 update question_groups set
@@ -391,4 +419,20 @@ class PgReviewRepo:
                 """,
                 (note, group_id),
             )
-            return await cur.fetchone() is not None
+            if await cur.fetchone() is None:
+                return False
+            await _record(conn, group_id, "docs_missing", None, at)
+            return True
+
+
+async def _record(
+    conn: AsyncConnection[DictRow],
+    group_id: uuid.UUID,
+    action: ReviewAction,
+    edited: bool | None,
+    at: datetime,
+) -> None:
+    await conn.execute(
+        "insert into review_actions (group_id, action, edited, created_at) values (%s, %s, %s, %s)",
+        (group_id, action, edited, at),
+    )
