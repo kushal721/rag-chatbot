@@ -28,6 +28,7 @@ The bot only ever reads `live_facts`. Each **data set** (e.g. `trek_prices`, `de
 | `departures` | `<trek>-<date>` | `trek` text, `date` date, `seats_left` int, `guide_language` text |
 | `offers` | offer slug | `title` text, `discount_percent` number, `valid_until` date, `conditions` text |
 | `permit_fees` | permit slug | `permit_name` text, `fee_npr` money, `fee_usd` money |
+| `booking_terms` | `standard` | `deposit_percent` number, `notes` text: the booking deposit, a percentage that SC-3 treats as live, so documents don't state it (#76) |
 
 Seed: `data/seed/live_datasets.yaml` (definitions: title, description, key field, typed fields with `required` and `unit`) and one `data/seed/<name>.csv` per data set. `python scripts/seed_live_data.py data/seed` validates every row first, creates missing data sets, and adds or updates rows with history (`changed_by = 'seed'`). Existing data sets keep their definition, and rows not in the CSV stay, so it is safe to run again.
 

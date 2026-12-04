@@ -10,7 +10,7 @@ import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, tzinfo
+from datetime import date, datetime, tzinfo
 
 from app.livedata.service import LiveSnapshot, load_snapshot
 from app.pipeline.verified import (
@@ -74,6 +74,7 @@ class Prepared:
     template: str
     converted: list[tuple[str, str]] = field(default_factory=list)  # (literal, placeholder)
     issues: list[TemplateIssue] = field(default_factory=list)
+    edited: bool = False  # the admin changed the draft's text (live report: approved as-is)
 
 
 @dataclass(frozen=True)
@@ -93,8 +94,10 @@ async def prepare_template(
     repos: Repos,
 ) -> Prepared:
     converted: list[tuple[str, str]] = []
+    changed = False
     if edited is not None and edited.strip():
         template = edited.strip()
+        changed = " ".join(template.split()) != " ".join(strip_citations(draft or "").split())
     elif draft:
         template = strip_citations(draft)
     else:
@@ -106,7 +109,7 @@ async def prepare_template(
     issues = validate_template(
         template, question, snapshot, draft_live_facts, entities, definitions
     )
-    return Prepared(template, converted, issues)
+    return Prepared(template, converted, issues, edited=changed)
 
 
 async def approve(
@@ -116,6 +119,7 @@ async def approve(
     question: str,
     review_by: date | None,
     repos: Repos,
+    at: datetime,
 ) -> Approved | None:
     """Store an issue-free template. None if the group is gone. Raises AlreadyApprovedError."""
     if prepared.issues:
@@ -130,6 +134,8 @@ async def approve(
             approved_by=APPROVED_BY,
         ),
         NewEvalCase(question=question, live_checks=live_checks(prepared.template)),
+        edited=prepared.edited,
+        at=at,
     )
     return (
         None

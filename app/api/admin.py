@@ -14,7 +14,8 @@ from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, ValidationError
 
@@ -26,11 +27,15 @@ from app.ingest.index import IngestError, ingest_document
 from app.ingest.parse import FrontMatter
 from app.pipeline import review
 from app.pipeline.verified import TemplateIssue
-from app.privacy import client_hash
+from app.privacy import client_hash, mask
 from app.repo import Repos
 from app.repo.documents import DocumentRecord
+from app.repo.eval_runs import EvalRun, case_label
 from app.repo.review import AlreadyApprovedError, GroupDetail
+from app.repo.settings import BOT_ENABLED, bot_enabled
 from app.repo.verified import NotActiveError, Revision, VerifiedAnswer
+from app.reports import insights, live_report
+from app.reports.grading import changes
 
 logger = logging.getLogger(__name__)
 
@@ -341,6 +346,50 @@ def literal_values_error(issues: Sequence[TemplateIssue]) -> JSONResponse:
     )
 
 
+MAX_CANONICAL_CHARS = 500
+MAX_TOPIC_CHARS = 40
+
+
+class GroupEdit(BaseModel):
+    canonical_question: str | None = Field(default=None, max_length=MAX_CANONICAL_CHARS)
+    topic: str | None = Field(default=None, max_length=MAX_TOPIC_CHARS)  # empty or null clears
+
+
+@router.patch("/groups/{group_id}")
+async def edit_group(group_id: uuid.UUID, body: GroupEdit, request: Request) -> GroupOut:
+    """Edit the canonical question (masked, re-embedded so new questions group by it) and the
+    topic (for insights). Fields left out are kept."""
+    repos = _repos(request)
+    current = await repos.question_groups.get(group_id)
+    if current is None:
+        raise HTTPException(404, "No such question group.")
+    question = current.canonical_question
+    embedding = None
+    if "canonical_question" in body.model_fields_set:
+        question = mask(" ".join((body.canonical_question or "").split()))
+        if not question:
+            raise HTTPException(422, "The question can't be empty.")
+    if question != current.canonical_question:
+        embedder: Embedder | None = request.app.state.embedder
+        if embedder is None:
+            raise HTTPException(503, "Changing the question needs embeddings (GEMINI_API_KEY).")
+        try:
+            [embedding] = await embedder.embed([question], "query")
+        except EmbeddingError:
+            logger.exception("embedding an edited canonical question failed")
+            raise HTTPException(503, "Embedding the new question failed; try again.") from None
+    topic = current.topic
+    if "topic" in body.model_fields_set:
+        topic = " ".join((body.topic or "").split()).lower() or None
+    edited = await repos.question_groups.edit(
+        group_id, canonical_question=question, embedding=embedding, topic=topic
+    )
+    if edited is None:
+        raise HTTPException(404, "No such question group.")
+    logger.info("question group edited", extra={"group_id": str(group_id)})
+    return _group_out(await _detail(repos, group_id))
+
+
 @router.post("/groups/{group_id}/approve", response_model=ApproveResponse)
 async def approve_group(
     group_id: uuid.UUID, body: ApproveRequest, request: Request
@@ -368,6 +417,7 @@ async def approve_group(
             question=detail.group.canonical_question,
             review_by=body.review_by,
             repos=repos,
+            at=request.app.state.clock.now(),
         )
     except AlreadyApprovedError:
         raise HTTPException(
@@ -399,7 +449,7 @@ class DocsMissingRequest(BaseModel):
 async def out_of_scope(group_id: uuid.UUID, body: OutOfScopeRequest, request: Request) -> GroupOut:
     repos = _repos(request)
     note = body.note.strip() if body.note and body.note.strip() else None
-    if not await repos.review.mark_out_of_scope(group_id, note):
+    if not await repos.review.mark_out_of_scope(group_id, note, at=request.app.state.clock.now()):
         raise HTTPException(404, "No such question group.")
     return _group_out(await _detail(repos, group_id))
 
@@ -409,7 +459,8 @@ async def docs_missing(group_id: uuid.UUID, body: DocsMissingRequest, request: R
     repos = _repos(request)
     if not body.note.strip():
         raise HTTPException(422, "Say what the documents are missing.")
-    if not await repos.review.mark_docs_missing(group_id, body.note.strip()):
+    at = request.app.state.clock.now()
+    if not await repos.review.mark_docs_missing(group_id, body.note.strip(), at=at):
         raise HTTPException(404, "No such question group.")
     return _group_out(await _detail(repos, group_id))
 
@@ -778,3 +829,300 @@ async def retire_document(document_id: uuid.UUID, request: Request) -> RetireOut
         rechecked=flagged,
         document=_document_out(record, _today(request), uploaded_at=None, chunks=0),
     )
+
+
+# --- Settings (#27) ---------------------------------------------------------------------------
+
+
+class SettingsOut(BaseModel):
+    bot_enabled: bool
+    # Read-only: set as environment variables on the server (docs/setup.md).
+    config: dict[str, int | str]
+
+
+class SettingsIn(BaseModel):
+    bot_enabled: bool
+
+
+def _settings_out(enabled: bool, request: Request) -> SettingsOut:
+    settings: Settings = request.app.state.settings
+    return SettingsOut(
+        bot_enabled=enabled,
+        config={
+            "LLM_PROVIDER": settings.llm_provider,
+            "LLM_MODEL": settings.llm_model,
+            "EMBEDDING_MODEL": settings.embedding_model,
+            "MAX_QUESTIONS_PER_SESSION_PER_DAY": settings.max_questions_per_session_per_day,
+            "MAX_QUESTIONS_PER_IP_PER_DAY": settings.max_questions_per_ip_per_day,
+            "LIVE_DATA_STALE_DAYS": settings.live_data_stale_days,
+            "LOG_RETENTION_DAYS": settings.log_retention_days,
+            "MAX_UPLOAD_MB": settings.max_upload_mb,
+        },
+    )
+
+
+@router.get("/settings")
+async def get_settings(request: Request) -> SettingsOut:
+    return _settings_out(await bot_enabled(_repos(request).settings), request)
+
+
+@router.put("/settings")
+async def put_settings(body: SettingsIn, request: Request) -> SettingsOut:
+    repos = _repos(request)
+    await repos.settings.set(BOT_ENABLED, body.bot_enabled)
+    logger.info("admin settings changed", extra={"bot_enabled": body.bot_enabled})
+    return _settings_out(body.bot_enabled, request)
+
+
+# --- Evaluation runs (#29) --------------------------------------------------------------------
+# Runs happen in the test database; `eval_runner --publish` copies each finished run here.
+
+
+class EvalRunSummary(BaseModel):
+    id: uuid.UUID
+    started_at: datetime
+    finished_at: datetime | None
+    model: str | None
+    embedding_model: str | None
+    git_sha: str | None
+    cases: int | None
+    correct: int | None
+    safe_fallback: int | None
+    wrong: int | None
+    correct_rate: float | None
+    safe_fallback_rate: float | None
+    wrong_rate: float | None
+    answer_rate: float | None
+    calibration_final: float | None
+    calibration_llm: float | None
+    checks_saved: int | None
+
+    @classmethod
+    def of(cls, run: EvalRun) -> "EvalRunSummary":
+        totals = run.totals or {}
+        return cls(
+            id=run.id,
+            started_at=run.started_at,
+            finished_at=run.finished_at,
+            model=run.model,
+            embedding_model=run.embedding_model,
+            git_sha=run.git_sha,
+            **{name: totals.get(name) for name in EVAL_HEADLINE_FIELDS},
+        )
+
+
+EVAL_HEADLINE_FIELDS = (
+    "cases",
+    "correct",
+    "safe_fallback",
+    "wrong",
+    "correct_rate",
+    "safe_fallback_rate",
+    "wrong_rate",
+    "answer_rate",
+    "calibration_final",
+    "calibration_llm",
+    "checks_saved",
+)
+
+
+class EvalRunPage(BaseModel):
+    page: int
+    page_size: int
+    total: int
+    items: list[EvalRunSummary]
+
+
+class EvalChangeOut(BaseModel):
+    key: str
+    label: str
+    current: float | None
+    previous: float | None
+    delta: float | None  # percentage points for rates
+
+
+class EvalResultOut(BaseModel):
+    case_id: uuid.UUID
+    case: str  # the case id from YAML, or "verified-…" for a case from approval
+    question: str
+    category: str | None
+    expected_outcome: str
+    outcome: str | None
+    verdict: str
+    llm_confidence: int | None
+    final_confidence: int | None
+    answer: str | None
+    notes: str | None
+
+
+class EvalRunDetail(BaseModel):
+    run: EvalRunSummary
+    settings: dict[str, Any]  # thresholds, models and the clock the run used
+    totals: dict[str, Any] | None  # everything, incl. by_category, outcomes, models
+    previous: EvalRunSummary | None
+    changes: list[EvalChangeOut]  # vs the previous run; empty without one
+    results: list[EvalResultOut]  # wrong first, then safe fallbacks, then correct
+
+
+@router.get("/reports/eval")
+async def list_eval_runs(
+    request: Request, page: Annotated[int, Query(ge=1, le=10_000)] = 1
+) -> EvalRunPage:
+    runs, total = await _repos(request).eval_runs.list_runs(
+        limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE
+    )
+    return EvalRunPage(
+        page=page,
+        page_size=PAGE_SIZE,
+        total=total,
+        items=[EvalRunSummary.of(r) for r in runs],
+    )
+
+
+@router.get("/reports/eval/{run_id}")
+async def get_eval_run(run_id: uuid.UUID, request: Request) -> EvalRunDetail:
+    repo = _repos(request).eval_runs
+    run = await repo.get_run(run_id)
+    if run is None:
+        raise HTTPException(404, "No such evaluation run.")
+    previous = await repo.previous_run(run_id)
+    compared = (
+        changes(run.totals, previous.totals)
+        if run.totals is not None and previous is not None and previous.totals is not None
+        else []
+    )
+    return EvalRunDetail(
+        run=EvalRunSummary.of(run),
+        settings=dict(run.settings),
+        totals=None if run.totals is None else dict(run.totals),
+        previous=None if previous is None else EvalRunSummary.of(previous),
+        changes=[
+            EvalChangeOut(
+                key=c.key, label=c.label, current=c.current, previous=c.previous, delta=c.delta
+            )
+            for c in compared
+        ],
+        results=[
+            EvalResultOut(
+                case_id=r.case_id,
+                case=case_label(r.case_id, r.slug),
+                question=r.question,
+                category=r.category,
+                expected_outcome=r.expected_outcome,
+                outcome=r.outcome,
+                verdict=r.verdict,
+                llm_confidence=r.llm_confidence,
+                final_confidence=r.final_confidence,
+                answer=r.answer,
+                notes=r.notes,
+            )
+            for r in await repo.results(run_id)
+        ],
+    )
+
+
+# --- live report (docs/accuracy-reports.md §2) -------------------------------------------------
+
+LIVE_DEFAULT_DAYS = 30
+LIVE_MAX_DAYS = 366
+LIVE_MAX_LAST_N = 10_000
+ReportFormat = Literal["json", "md", "csv"]
+
+
+@router.get("/reports/live", response_model=None)
+async def get_live_report(
+    request: Request,
+    from_: Annotated[date | None, Query(alias="from")] = None,
+    to: date | None = None,
+    last_n: Annotated[int | None, Query(ge=1, le=LIVE_MAX_LAST_N)] = None,
+    format_: Annotated[ReportFormat, Query(alias="format")] = "json",
+) -> Response:
+    """A date range (inclusive days in the business timezone), the last N questions, or by
+    default the last 30 days. `format=md|csv` downloads the report as a file."""
+    repos = _repos(request)
+    settings: Settings = request.app.state.settings
+    business: BusinessConfig = request.app.state.business
+    tz = ZoneInfo(business.timezone)
+    now: datetime = request.app.state.clock.now()
+    if last_n is not None:
+        if from_ is not None or to is not None:
+            raise HTTPException(422, "Give either from and to, or last_n, not both.")
+        rows = await repos.reports.last_log(last_n)
+        period = live_report.last_questions(last_n, rows, now)
+    else:
+        if (from_ is None) != (to is None):
+            raise HTTPException(422, "Give both from and to.")
+        if from_ is None or to is None:
+            to = now.astimezone(tz).date()
+            from_ = to - timedelta(days=LIVE_DEFAULT_DAYS - 1)
+        if from_ > to:
+            raise HTTPException(422, "from must not be after to.")
+        if (to - from_).days + 1 > LIVE_MAX_DAYS:
+            raise HTTPException(422, f"A report covers at most {LIVE_MAX_DAYS} days.")
+        period = live_report.day_range(from_, to, tz)
+        rows = await repos.reports.log_between(period.start, period.end)
+
+    report = live_report.build(
+        period=period,
+        rows=rows,
+        groups=await repos.reports.groups(live_report.asked_groups(rows)),
+        unanswered=await repos.reports.unanswered(live_report.TOP),
+        actions=await repos.reports.review_actions(period.start, period.end),
+        datasets=await repos.live_data.list_datasets(),
+        counts=await repos.reports.freshness(now.astimezone(tz).date()),
+        now=now,
+        tz=tz,
+        stale_days=settings.live_data_stale_days,
+    )
+    if format_ == "json":
+        return JSONResponse(jsonable_encoder(report))
+    name = _report_name(period, now.astimezone(tz).date())
+    if format_ == "md":
+        content, media, ext = live_report.render_markdown(report), "text/markdown", "md"
+    else:
+        content, media, ext = live_report.render_csv(report), "text/csv", "csv"
+    return Response(
+        content=content,
+        media_type=f"{media}; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}.{ext}"'},
+    )
+
+
+def _report_name(period: live_report.Period, today: date) -> str:
+    if period.from_day is not None and period.to_day is not None:
+        return f"live-report-{period.from_day.isoformat()}-to-{period.to_day.isoformat()}"
+    return f"live-report-last-{period.last_n}-{today.isoformat()}"
+
+
+# --- business insights (docs/accuracy-reports.md §3) ------------------------------------------
+
+INSIGHTS_DEFAULT_DAYS = 30
+INSIGHTS_MAX_DAYS = 365
+
+
+@router.get("/insights", response_model=None)
+async def get_insights(
+    request: Request,
+    days: Annotated[int, Query(ge=1, le=INSIGHTS_MAX_DAYS)] = INSIGHTS_DEFAULT_DAYS,
+) -> JSONResponse:
+    """Top questions and their trend, unmet demand, topics, weekly volume and fallback rate,
+    busiest hours: the last `days` days compared with the `days` before."""
+    repos = _repos(request)
+    settings: Settings = request.app.state.settings
+    business: BusinessConfig = request.app.state.business
+    tz = ZoneInfo(business.timezone)
+    now: datetime = request.app.state.clock.now()
+    w = insights.window(days, now, tz)
+    rows = await repos.reports.log_between(w.previous_start, w.end)
+    result = insights.build(
+        w=w,
+        rows=rows,
+        groups=await repos.reports.groups(insights.group_ids(rows)),
+        top=await repos.reports.top_groups(insights.TOP),
+        unmet=await repos.reports.unmet_demand(insights.UNMET),
+        topic_counts=await repos.reports.topic_counts(),
+        now=now,
+        tz=tz,
+        log_retention_days=settings.log_retention_days,
+    )
+    return JSONResponse(jsonable_encoder(result))

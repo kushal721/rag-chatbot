@@ -11,10 +11,14 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
+from app.repo.cleanup import CleanupRepo, PgCleanupRepo
 from app.repo.documents import DocumentsRepo, PgDocumentsRepo
+from app.repo.eval_cases import EvalCasesRepo, PgEvalCasesRepo
+from app.repo.eval_runs import EvalRunsRepo, PgEvalRunsRepo
 from app.repo.live_data import LiveDataRepo, PgLiveDataRepo
 from app.repo.question_groups import PgQuestionGroupsRepo, QuestionGroupsRepo
 from app.repo.question_log import PgQuestionLogRepo, QuestionLogRepo
+from app.repo.reports import PgReportsRepo, ReportsRepo
 from app.repo.retrieval import PgRetrievalRepo, RetrievalRepo
 from app.repo.review import PgReviewRepo, ReviewRepo
 from app.repo.settings import PgSettingsRepo, SettingsRepo
@@ -31,6 +35,10 @@ class Repos:
     verified: VerifiedAnswersRepo
     question_groups: QuestionGroupsRepo
     review: ReviewRepo
+    eval_cases: EvalCasesRepo
+    eval_runs: EvalRunsRepo
+    reports: ReportsRepo
+    cleanup: CleanupRepo
 
 
 def postgres_repos(pool: AsyncConnectionPool[AsyncConnection[DictRow]]) -> Repos:
@@ -43,4 +51,8 @@ def postgres_repos(pool: AsyncConnectionPool[AsyncConnection[DictRow]]) -> Repos
         verified=PgVerifiedAnswersRepo(pool),
         question_groups=PgQuestionGroupsRepo(pool),
         review=PgReviewRepo(pool),
+        eval_cases=PgEvalCasesRepo(pool),
+        eval_runs=PgEvalRunsRepo(pool),
+        reports=PgReportsRepo(pool),
+        cleanup=PgCleanupRepo(pool),
     )

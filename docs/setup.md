@@ -32,7 +32,7 @@ cp .env.example .env
 ```bash
 python scripts/ingest.py data/sample-docs          # parse, chunk, embed, store documents (--test: TEST_DATABASE_URL)
 python scripts/seed_live_data.py data/seed         # create live data sets + rows from CSVs (--test: TEST_DATABASE_URL; safe to re-run)
-python scripts/seed_eval.py data/seed/eval_cases.yaml
+python scripts/seed_eval.py data/seed              # check the evaluation seed, upsert eval cases (--test: TEST_DATABASE_URL; --check: no database)
 ```
 
 ## 5. Google Sheets (optional live-data source)
@@ -66,7 +66,7 @@ cd web && npm install && npm run dev   # site + chat widget on :5173, admin on :
 
 ## 9. GitHub
 
-- *Settings → Secrets → Actions:* `API_URL`, `CRON_SECRET` (scheduled jobs); `TEST_DATABASE_URL`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `LLM_MODEL` (evaluation workflow). `TEST_DATABASE_URL` must be a **separate** Postgres with pgvector (e.g. a second free Supabase project). The evaluation wipes and reseeds it, and the workflow fails if it isn't set. Never point it at production.
+- *Settings → Secrets → Actions:* `API_URL`, `CRON_SECRET` (scheduled jobs); `TEST_DATABASE_URL`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `LLM_MODEL` (evaluation workflow). `TEST_DATABASE_URL` must be a **separate** Postgres with pgvector (e.g. a second free Supabase project). The evaluation wipes and reseeds it, and the workflow fails if it isn't set. Never point it at production. Optional `DATABASE_URL` (the production one): the workflow then publishes each finished run there so Admin can show it (`--publish`, one insert per run; nothing else is read or changed).
 - *Settings → Branches:* protect `main` — require PR + status check **CI / checks**.
 
 ## Checklist

@@ -4,6 +4,7 @@
  * care which one they use.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { business } from "../content/business";
 import { fillTemplate, isStale } from "./liveData";
 import {
   AdminApiError,
@@ -28,6 +29,18 @@ import {
   type RecheckItemOut,
   type ReviewPage,
 } from "./api";
+import {
+  demoEvalDetail,
+  demoEvalRuns,
+  demoInsights,
+  type InsightsOut,
+  demoLiveReport,
+  type EvalRunDetail,
+  type EvalRunPage,
+  type LiveQuery,
+  type LiveReportOut,
+  liveQueryString,
+} from "./reports";
 import { useAdminSession } from "./session";
 import { current, EditError, recheckReason, reviewList, useAdminStore } from "./store";
 import type {
@@ -80,6 +93,7 @@ export interface ReviewSource {
   approve: (id: string, template: string | null, reviewBy: string | null) => Promise<Approved>;
   outOfScope: (id: string, note: string | null) => Promise<void>;
   docsMissing: (id: string, note: string) => Promise<void>;
+  setTopic: (id: string, topic: string | null) => Promise<void>;
 }
 
 const LISTS: ReviewList[] = ["unanswered", "thumbs_down", "recheck"];
@@ -139,6 +153,9 @@ export function useReviewSource(): ReviewSource {
         docsMissing: async (id, note) => {
           await call(`/admin/groups/${id}/docs-missing`, { method: "POST", body: JSON.stringify({ note }) });
         },
+        setTopic: async (id, topic) => {
+          await call(`/admin/groups/${id}`, { method: "PATCH", body: JSON.stringify({ topic: topic ?? "" }) });
+        },
       };
     }
 
@@ -175,6 +192,7 @@ export function useReviewSource(): ReviewSource {
       },
       outOfScope: async (id, note) => edits.outOfScope(id, note),
       docsMissing: async (id, note) => edits.docsMissing(id, note),
+      setTopic: async (id, topic) => edits.setTopic(id, topic),
     };
   }, [token, call, state, edits]);
 }
@@ -709,4 +727,113 @@ export function useLiveSource(): LiveSource {
       },
     };
   }, [token, signOut, state, edits]);
+}
+
+// --- Settings (#27) -----------------------------------------------------------------------------
+
+export interface SettingsView {
+  bot_enabled: boolean;
+  config: Record<string, number | string>; // read-only, set as environment variables
+}
+
+export interface SettingsSource {
+  live: boolean;
+  get: () => Promise<SettingsView>;
+  setBotEnabled: (enabled: boolean) => Promise<SettingsView>;
+}
+
+/** The documented defaults (docs/answer-pipeline.md, docs/live-data.md), shown in the demo. */
+const DEMO_SETTINGS: SettingsView = {
+  bot_enabled: true,
+  config: {
+    LLM_PROVIDER: "groq",
+    LLM_MODEL: "openai/gpt-oss-120b",
+    EMBEDDING_MODEL: "gemini-embedding-001",
+    MAX_QUESTIONS_PER_SESSION_PER_DAY: 30,
+    MAX_QUESTIONS_PER_IP_PER_DAY: 100,
+    LIVE_DATA_STALE_DAYS: 14,
+    LOG_RETENTION_DAYS: 90,
+    MAX_UPLOAD_MB: 10,
+  },
+};
+
+export function useSettingsSource(): SettingsSource {
+  const { token, signOut } = useAdminSession();
+  return useMemo<SettingsSource>(() => {
+    if (token) {
+      const call = async <T,>(path: string, init?: RequestInit): Promise<T> => {
+        try {
+          return await adminFetch<T>(token, path, init);
+        } catch (e) {
+          if (e instanceof AdminApiError && e.status === 401) signOut();
+          throw e;
+        }
+      };
+      return {
+        live: true,
+        get: () => call<SettingsView>("/admin/settings"),
+        setBotEnabled: (enabled) =>
+          call<SettingsView>("/admin/settings", { method: "PUT", body: JSON.stringify({ bot_enabled: enabled }) }),
+      };
+    }
+    return {
+      live: false,
+      get: async () => DEMO_SETTINGS,
+      setBotEnabled: () => Promise.reject(new EditError("View-only demo: sign in to change settings.")),
+    };
+  }, [token, signOut]);
+}
+
+// --- Reports (#30) ------------------------------------------------------------------------------
+
+export interface ReportsSource {
+  live: boolean;
+  liveReport: (query: LiveQuery) => Promise<LiveReportOut>;
+  /** The report as a Markdown or CSV file; null in the demo (nothing real to export). */
+  exportLive: ((query: LiveQuery, format: "md" | "csv") => Promise<string>) | null;
+  evalRuns: (page: number) => Promise<EvalRunPage>;
+  evalRun: (id: string) => Promise<EvalRunDetail | null>;
+  insights: (days: number) => Promise<InsightsOut>;
+}
+
+export function useReportsSource(): ReportsSource {
+  const { token, signOut } = useAdminSession();
+  const { state } = useAdminStore();
+  return useMemo<ReportsSource>(() => {
+    if (token) {
+      const guard = async <T,>(f: () => Promise<T>): Promise<T> => {
+        try {
+          return await f();
+        } catch (e) {
+          if (e instanceof AdminApiError && e.status === 401) signOut();
+          throw e;
+        }
+      };
+      return {
+        live: true,
+        liveReport: (query) => guard(() => adminFetch<LiveReportOut>(token, `/admin/reports/live?${liveQueryString(query)}`)),
+        exportLive: (query, format) =>
+          guard(() => adminFetchText(token, `/admin/reports/live?${liveQueryString(query)}&format=${format}`)),
+        evalRuns: (page) => guard(() => adminFetch<EvalRunPage>(token, `/admin/reports/eval?page=${page}`)),
+        evalRun: (id) =>
+          guard(async () => {
+            try {
+              return await adminFetch<EvalRunDetail>(token, `/admin/reports/eval/${id}`);
+            } catch (e) {
+              if (e instanceof AdminApiError && (e.status === 404 || e.status === 422)) return null;
+              throw e;
+            }
+          }),
+        insights: (days) => guard(() => adminFetch<InsightsOut>(token, `/admin/insights?days=${days}`)),
+      };
+    }
+    return {
+      live: false,
+      liveReport: async (query) => demoLiveReport(query, state.now, business.timezone),
+      exportLive: null,
+      evalRuns: async () => ({ page: 1, page_size: 20, total: demoEvalRuns.length, items: demoEvalRuns }),
+      evalRun: async (id) => demoEvalDetail(id),
+      insights: async (days) => demoInsights(state.groups, days, state.now, business.timezone),
+    };
+  }, [token, signOut, state.now, state.groups]);
 }

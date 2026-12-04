@@ -17,7 +17,7 @@ Your booking is confirmed when we receive the deposit and the completed booking 
 
 ## Deposit and balance
 
-- A deposit of 20% of the trek price confirms your booking.
+- A deposit, a percentage of the trek price set in our current booking terms, confirms your booking. Ask in the chat or check your booking form for today's figure.
 - The balance is due 30 days before the trek starts.
 - If you book less than 30 days before the start, the full amount is due at booking.
 
