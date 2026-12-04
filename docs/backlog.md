@@ -168,6 +168,7 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 - [x] Saves `eval_runs`/`eval_results`; writes `reports/eval-YYYY-MM-DD.md`; `eval.yml` (manual + weekly)
 - [x] Uses only `TEST_DATABASE_URL` (refuses otherwise); `--prepare` migrates, wipes and reseeds per `accuracy-reports.md` "Test database"
 - [x] Admin endpoints to list/view runs (runs published from the test database with `--publish`)
+- [x] Cases created by approval copied from production by `--prepare` and published back by id (#77)
 
 ### #30 feat: live reports
 `type:feature` `area:reports` `priority:must` · FR-20

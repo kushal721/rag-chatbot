@@ -19,7 +19,8 @@ import yaml
 from app.livedata.seed import SeedSet
 from app.livedata.service import LiveSnapshot
 from app.pipeline.verified import Definitions, placeholders, validate_template
-from app.repo.eval_cases import EvalCaseDef, ExpectedOutcome
+from app.repo.eval_cases import ApprovedCase, EvalCaseDef, ExpectedOutcome
+from app.repo.eval_runs import case_label
 from app.repo.live_data import LiveFact
 
 EXPECTED_OUTCOMES: tuple[str, ...] = get_args(ExpectedOutcome)
@@ -265,6 +266,25 @@ def seed_snapshot(sets: Sequence[SeedSet]) -> LiveSnapshot:
         }
         for s in sets
     }
+
+
+def approved_problems(
+    case: ApprovedCase,
+    snapshot: LiveSnapshot,
+    entities: Mapping[str, Sequence[str]],
+    definitions: Definitions,
+) -> list[str]:
+    """Why a case from approval can't run on the test database (its live checks or its
+    verified answer's placeholders point at values the seed live data doesn't have, #77)."""
+    label = case_label(case.case_id, None)
+    as_case = EvalCaseDef(
+        label, case.question, "verified", case.expected_outcome, live_checks=case.live_checks
+    )
+    answer = VerifiedSeed(label, case.answer_question, case.answer_template, case.review_by)
+    return [
+        *unknown_live_checks([as_case], snapshot),
+        *template_problems([answer], snapshot, entities, definitions),
+    ]
 
 
 def _read(path: Path) -> str:
