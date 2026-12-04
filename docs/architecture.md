@@ -16,7 +16,7 @@ One FastAPI backend, one Postgres database (with pgvector and full-text search),
                                                   │                   └─ logging.py    (log + groups)               │
 ┌─ GitHub Actions ───────────────────────┐        │ api/admin.py ──► review, verified, documents, livedata, reports │
 │ every 15 min: /internal/sync-sheets    │ ─────► │ api/internal.py ─► sheets sync, retention cleanup, eval run     │
-│ daily: /internal/cleanup               │        │ ingest/ ──► embeddings.py ──► Gemini embeddings                  │
+│ daily: /internal/cleanup, /crawl       │        │ ingest/ ──► embeddings.py ──► Gemini embeddings                  │
 │ weekly / manual: evaluation            │        │ livedata/sheets.py ──► Google Sheets API                        │
 └────────────────────────────────────────┘        │ repo/ ──────────────► Supabase Postgres (pgvector, tsvector)    │
                                                   └─────────────────────────────────────────────────────────────────┘
@@ -33,6 +33,7 @@ One FastAPI backend, one Postgres database (with pgvector and full-text search),
 | `pipeline/fallback.py` | Fallback/clarification/limit messages, related-question suggestions |
 | `pipeline/logging.py` | `question_log` insert, group matching and upsert |
 | `ingest/*` | Parse → chunk → embed → store; versioning; flag linked verified answers |
+| `ingest/html.py`, `ingest/crawl.py`, `ingest/website.py` | The website as a source (#86): page HTML → Markdown-like text (main content only), crawl by robots.txt / sitemaps / same-site links / excluded paths, each page stored as a `web-…` document through the same ingest; pages gone from the site retired. Settings and the last crawl's summary live in `settings` (`website`, `website_crawl`) |
 | `livedata/*` | Data sets, rows, history, staleness, sheet sync, LLM tools |
 | `reports/*` | Evaluation runner, live reports, insights queries |
 | `repo/*` | All SQL |

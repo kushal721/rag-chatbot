@@ -18,6 +18,7 @@ import { ReviewQueue } from "./pages/ReviewQueue";
 import { Settings } from "./pages/Settings";
 import { Start } from "./pages/Start";
 import { VerifiedDetail, VerifiedList } from "./pages/Verified";
+import { Website } from "./pages/Website";
 import { GROUPS } from "./sections";
 import { AdminSessionProvider, RETURN_KEY, useAdminSession } from "./session";
 import { AdminStoreProvider } from "./store";
@@ -34,6 +35,7 @@ function route(path: string): ReactNode {
   if (p === "/admin/verified") return <VerifiedList />;
   if (p === "/admin/live") return <LiveDataList />;
   if (p === "/admin/documents") return <Documents />;
+  if (p === "/admin/website") return <Website />;
   if (p === "/admin/settings") return <Settings />;
   if (p === "/admin/reports") return <LiveReport />;
   if (p === "/admin/insights") return <Insights />;

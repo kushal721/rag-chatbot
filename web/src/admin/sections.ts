@@ -10,6 +10,7 @@ export type SectionId =
   | "approved"
   | "live"
   | "documents"
+  | "website"
   | "reports"
   | "insights"
   | "settings";
@@ -73,6 +74,15 @@ export const GROUPS: SectionGroup[] = [
         what: "Facts that change often: prices, departure dates, seats, offers, fees, deposit. The bot reads them only from here.",
         todo: "Change a value once and every answer uses it straight away. A table can also follow a Google Sheet.",
         match: /^\/admin\/live/,
+      },
+      {
+        id: "website",
+        to: "/admin/website",
+        label: "Website",
+        hint: "Pages the bot reads",
+        what: "Your website as a source: the bot reads its pages and answers from them, except the paths you exclude.",
+        todo: "Enter the site address and any paths to skip (e.g. /finance), then Crawl now. It re-reads the site every night.",
+        match: /^\/admin\/website/,
       },
       {
         id: "documents",
