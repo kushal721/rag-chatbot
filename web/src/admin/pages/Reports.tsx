@@ -19,7 +19,7 @@ import {
 } from "../reports";
 import { useLoad, useReportsSource } from "../source";
 import { useAdminStore } from "../store";
-import { downloadText, Panel, Status, Time } from "../ui";
+import { downloadText, PageIntro, Panel, Status, Time } from "../ui";
 
 const OUTCOME_LABEL: Record<string, string> = {
   answered: "Answered",
@@ -41,10 +41,10 @@ function Tabs({ current }: { current: "live" | "eval" }) {
   return (
     <nav aria-label="Reports" className="tabs">
       <Link to="/admin/reports" className="tabs__tab" aria-current={current === "live" ? "page" : undefined}>
-        Live
+        Real questions
       </Link>
       <Link to="/admin/reports/eval" className="tabs__tab" aria-current={current === "eval" ? "page" : undefined}>
-        Evaluation
+        Accuracy tests
       </Link>
     </nav>
   );
@@ -324,11 +324,10 @@ export function LiveReport() {
 
   return (
     <>
-      <h1 className="admin__title">Reports</h1>
-      <Tabs current="live" />
-      <p className="muted">
-        How the bot did on real questions. Times are in {business.timezone}. Questions are never shown to visitors.
-      </p>
+      <PageIntro id="reports">
+        <Tabs current="live" />
+      </PageIntro>
+      <p className="muted small">Times are in {business.timezone}.</p>
 
       <form className="report-form" onSubmit={submit} aria-label="Report period" noValidate>
         <div className="field field--inline">
@@ -439,9 +438,10 @@ export function EvalRuns() {
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
   return (
     <>
-      <h1 className="admin__title">Reports</h1>
-      <Tabs current="eval" />
-      <p className="muted">
+      <PageIntro id="reports">
+        <Tabs current="eval" />
+      </PageIntro>
+      <p className="muted small">
         Accuracy runs on a fixed set of test questions with known answers, in a separate test database. Runs appear here
         when they are published (<code>eval_runner --publish</code>).
       </p>

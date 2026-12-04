@@ -3,7 +3,7 @@ import { usePageTitle } from "../../pages/usePageTitle";
 import { AdminApiError } from "../api";
 import { useDocumentsSource, useLoad, type DocumentRow, type Uploaded } from "../source";
 import { EditError, useAdminStore } from "../store";
-import { EditButton, Panel, Status } from "../ui";
+import { EditButton, PageIntro, Panel, Status } from "../ui";
 
 const ACCEPT = ".pdf,.md,.markdown,.txt,application/pdf,text/markdown,text/plain";
 
@@ -139,10 +139,9 @@ export function Documents() {
 
   return (
     <>
-      <h1 className="admin__title">Documents</h1>
-      <p className="muted">
-        The bot answers only from these documents (and live data). An expired document is
-        excluded from search, so an old policy can't answer for a new one.
+      <PageIntro id="documents" />
+      <p className="muted small">
+        A document past its "valid until" date is no longer searched, so an old policy can't answer for a new one.
       </p>
       {error && (
         <p className="form-error" role="alert">

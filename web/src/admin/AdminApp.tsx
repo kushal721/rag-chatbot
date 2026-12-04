@@ -16,24 +16,18 @@ import { Questions } from "./pages/Questions";
 import { EvalRun, EvalRuns, LiveReport } from "./pages/Reports";
 import { ReviewQueue } from "./pages/ReviewQueue";
 import { Settings } from "./pages/Settings";
+import { Start } from "./pages/Start";
 import { VerifiedDetail, VerifiedList } from "./pages/Verified";
+import { GROUPS } from "./sections";
 import { AdminSessionProvider, RETURN_KEY, useAdminSession } from "./session";
 import { AdminStoreProvider } from "./store";
 
-const NAV = [
-  { to: "/admin/questions", label: "All questions", match: /^\/admin\/questions/ },
-  { to: "/admin/review", label: "Review queue", match: /^\/admin(\/review|\/groups|\/?$)/ },
-  { to: "/admin/verified", label: "Verified answers", match: /^\/admin\/verified/ },
-  { to: "/admin/live", label: "Live data", match: /^\/admin\/live/ },
-  { to: "/admin/documents", label: "Documents", match: /^\/admin\/documents/ },
-  { to: "/admin/reports", label: "Reports", match: /^\/admin\/reports/ },
-  { to: "/admin/insights", label: "Insights", match: /^\/admin\/insights/ },
-  { to: "/admin/settings", label: "Settings", match: /^\/admin\/settings/ },
-];
+
 
 function route(path: string): ReactNode {
   const p = path.replace(/\/+$/, "") || "/";
-  if (p === "/admin" || p === "/admin/review") return <ReviewQueue list="unanswered" />;
+  if (p === "/admin") return <Start />;
+  if (p === "/admin/review") return <ReviewQueue list="unanswered" />;
   if (p === "/admin/review/thumbs-down") return <ReviewQueue list="thumbs_down" />;
   if (p === "/admin/review/recheck") return <ReviewQueue list="recheck" />;
   if (p === "/admin/questions") return <Questions />;
@@ -53,7 +47,7 @@ function route(path: string): ReactNode {
   return (
     <>
       <h1 className="admin__title">Page not found</h1>
-      <Link to="/admin">Back to the review queue</Link>
+      <Link to="/admin">Back to Start here</Link>
     </>
   );
 }
@@ -131,14 +125,32 @@ function Shell() {
         <div className="admin__body">
           <nav aria-label="Admin" className="admin__nav">
             <ul>
-              {NAV.map((item) => (
-                <li key={item.to}>
-                  <Link to={item.to} aria-current={item.match.test(path) ? "page" : undefined}>
-                    {item.label}
-                  </Link>
-                </li>
-              ))}
+              <li>
+                <Link to="/admin" aria-current={/^\/admin\/?$/.test(path) ? "page" : undefined}>
+                  Start here
+                  <span className="admin__nav-hint" aria-hidden="true">
+                    How it all works
+                  </span>
+                </Link>
+              </li>
             </ul>
+            {GROUPS.map((g) => (
+              <div key={g.title} className="admin__nav-group">
+                <p className="admin__nav-title">{g.title}</p>
+                <ul>
+                  {g.sections.map((item) => (
+                    <li key={item.to}>
+                      <Link to={item.to} aria-current={item.match.test(path) ? "page" : undefined}>
+                        {item.label}
+                        <span className="admin__nav-hint" aria-hidden="true">
+                          {item.hint}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </nav>
           <main id="admin-main" className="admin__main" tabIndex={-1}>
             {ready ? (

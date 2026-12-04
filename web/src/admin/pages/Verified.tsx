@@ -5,7 +5,7 @@ import { AdminApiError, TemplateIssuesError, type TemplateIssue } from "../api";
 import { useLoad, useVerifiedSource, type VerifiedView } from "../source";
 import { current, EditError } from "../store";
 import type { VerifiedStatus } from "../types";
-import { EditButton, Panel, Status, Time } from "../ui";
+import { EditButton, PageIntro, Panel, Status, Time } from "../ui";
 
 const FILTERS: { value: VerifiedStatus | "all"; label: string }[] = [
   { value: "active", label: "Active" },
@@ -25,17 +25,17 @@ function Failed({ error, retry }: { error: string; retry: () => void }) {
 }
 
 export function VerifiedList() {
-  usePageTitle("Verified answers · Admin");
+  usePageTitle("Approved answers · Admin");
   const source = useVerifiedSource();
   const [status, setStatus] = useState<VerifiedStatus | "all">("active");
   const rows = useLoad(() => source.list(status), [source, status]);
 
   return (
     <>
-      <h1 className="admin__title">Verified answers</h1>
-      <p className="muted">
-        Approved answers the bot gives word for word. Live values are placeholders filled from
-        live data when the answer is shown. Editing adds a version; nothing is overwritten.
+      <PageIntro id="approved" />
+      <p className="muted small">
+        Prices and dates in an answer are placeholders like <code>{"{trek_prices.price_usd:abc|usd}"}</code>,
+        filled from live data each time the answer is shown, so they never go out of date.
       </p>
       <div className="tabs" role="group" aria-label="Show">
         {FILTERS.map((f) => (

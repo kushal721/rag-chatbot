@@ -7,7 +7,7 @@ import { useState } from "react";
 import { Link } from "../../router";
 import { type InsightsOut, pct, SAMPLE_PREFIX, type TopQuestion, type Trend } from "../reports";
 import { useLoad, useReportsSource } from "../source";
-import { Panel, Status } from "../ui";
+import { PageIntro, Panel, Status } from "../ui";
 
 const PERIODS = [7, 30, 90];
 const NO_TOPIC = "No topic";
@@ -241,8 +241,7 @@ export function Insights() {
   const loaded = useLoad(() => source.insights(days), [source, days]);
   return (
     <>
-      <h1 className="admin__title">Insights</h1>
-      <p className="muted">What visitors ask about, compared with the period before.</p>
+      <PageIntro id="insights" />
       <div className="tabs" role="group" aria-label="Period">
         {PERIODS.map((d) => (
           <button

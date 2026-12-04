@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { usePageTitle } from "../../pages/usePageTitle";
 import { Link } from "../../router";
 import { type Outcome, type QuestionQuery, type QuestionRow, useLoad, useQuestionsSource } from "../source";
-import { Confidence, Time } from "../ui";
+import { Confidence, PageIntro, Time } from "../ui";
 
 export const OUTCOME_LABEL: Record<Outcome, string> = {
   answered: "Answered",
@@ -56,11 +56,11 @@ export function Questions() {
 
   return (
     <>
-      <h1 className="admin__title">All questions</h1>
-      <p className="muted">
-        Every question asked in the chat, newest first: what the visitor saw, and the draft the bot kept back
-        when it wasn't 100% sure. Visitors don't sign in, so each browser gets a random guest id; pick one to
-        see that visitor's whole conversation. Emails and phone numbers are masked before anything is saved.
+      <PageIntro id="questions" />
+      <p className="muted small">
+        Visitors don't sign in, so each browser gets a random guest id. When the bot wasn't 100% sure, the
+        visitor got the fallback and the bot's draft is kept here for you. Emails and phone numbers are masked
+        before anything is saved.
       </p>
 
       <form className="report-form" aria-label="Filter questions" onSubmit={(e) => e.preventDefault()}>
@@ -117,7 +117,7 @@ export function Questions() {
           <p className="muted small" role="status">
             {data.data.total} question{data.data.total === 1 ? "" : "s"}
           </p>
-          <ol className="question-list" aria-label="Questions">
+          <ol className="question-list" aria-label="Asked questions">
             {data.data.items.map((row) => (
               <QuestionItem key={row.id} row={row} onGuest={guest ? undefined : setGuest} />
             ))}
