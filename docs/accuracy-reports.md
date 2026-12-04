@@ -62,11 +62,12 @@ Writing cases:
 
 #### Test database
 
-The runner only runs against `TEST_DATABASE_URL`. It **refuses to start** if that's unset, or equal to `DATABASE_URL` when that's also set (e.g. a local `.env`). Evaluation questions can never reach the production log, groups or review queue: the only use of `DATABASE_URL` is `--publish` (below), after the run. With `--prepare` (always used in `eval.yml`) it:
+The runner only runs against `TEST_DATABASE_URL`. It **refuses to start** if that's unset, or equal to `DATABASE_URL` when that's also set (e.g. a local `.env`). Evaluation questions can never reach the production log, groups or review queue: `DATABASE_URL` is used twice, both read-only for the questions: `--prepare` reads the cases created by approval from it before the run, and `--publish` (below) writes the finished run after it. With `--prepare` (always used in `eval.yml`) it:
 
 1. Applies migrations.
 2. Empties every table except `schema_migrations`, `eval_cases`, `eval_runs` and `eval_results`. Run history is kept so "change vs previous run" still works.
 3. Ingests `data/sample-docs`, seeds live data from `data/seed/*.csv`, seeds verified answers from `data/seed/verified_answers.yaml` (needed for the `verified` category) and upserts `eval_cases` by `slug`.
+4. Copies the **cases created by approval** (FR-19) from `DATABASE_URL`: every active `verified_answer` case whose verified answer is still active, with that answer's question, template, review date and related documents (by slug; a document the test database doesn't have is dropped). Each is checked first like a seeded one (its `live_checks` and template against the seed live data); a case that fails is skipped and named in the progress output, never a reason to stop. The answer is created as a verified answer in the test database and the case is upserted with its **production id**, so its results keep one history and can be published. A case no longer approved in production is made inactive, keeping its results. Without `DATABASE_URL` this step is skipped (`not copied`).
 
 It uses the same code as the `scripts/` commands. Only one evaluation runs at a time (workflow `concurrency`).
 
@@ -116,7 +117,7 @@ Questions are answered by the same `answer_question` as `POST /chat` but are **n
 
 #### Publishing
 
-Runs live in the test database, which the server doesn't read. With `--publish` (set in `eval.yml` when the `DATABASE_URL` secret exists), the finished run is copied to the production database in one transaction: the `eval_runs` row (same id, totals, settings) and one `eval_results` row per case. Cases are matched by `slug`, and a case production doesn't have yet is added as a manual case. Nothing else is read or changed there. Results of cases from approval (no slug) are left out, since their ids only exist in the test database. Publishing the same run again does nothing. Admin reads runs with `GET /admin/reports/eval` (`docs/api.md`).
+Runs live in the test database, which the server doesn't read. With `--publish` (set in `eval.yml` when the `DATABASE_URL` secret exists), the finished run is copied to the production database in one transaction: the `eval_runs` row (same id, totals, settings) and one `eval_results` row per case. Cases are matched by `slug`, and a case production doesn't have yet is added as a manual case. Nothing else is read or changed there. Results of cases from approval (no slug) are matched by id, which `--prepare` copied from production; one production no longer has is left out. Publishing the same run again does nothing. Admin reads runs with `GET /admin/reports/eval` (`docs/api.md`).
 
 Optional `--judge` flag: an LLM judge adds a note on semantic correctness for human review. It never changes the rule-based verdict.
 
@@ -193,3 +194,12 @@ Admin → Insights (`reports/insights.py`):
 - **Trend:** weekly questions per topic
 - **Busiest hours** (Asia/Kathmandu)
 - **Improvement over time:** weekly fallback rate (should fall as answers are approved)
+
+Details (`GET /admin/insights?days=30`):
+
+- **Window:** the last `days` whole days in `BUSINESS_TIMEZONE` (today included), compared with the `days` before for trends: *new* (none before), *up*, *down*, *same*. Questions older than `LOG_RETENTION_DAYS` are deleted, so with `2 × days` above it the comparison is incomplete (the page says so). All-time counts come from the groups and survive retention.
+- **Top questions:** top 10 groups of all time by ask count, and top 10 by questions in the window.
+- **Unmet demand:** top 20 groups marked out of scope or flagged docs missing, by ask count, with the admin's note.
+- **Topics** are set by the admin on the group page (`PATCH /admin/groups/{id}`), stored trimmed and lower case. Groups without a topic are counted together. LLM topic suggestions are not built yet: they need a job and a prompt that aren't specified.
+- **Weeks** start on Monday; the first and last may be partial. The fallback rate is fallback replies out of the questions that reached the bot (rate-limited ones left out).
+- **Busiest hours:** questions per hour of the day in the window.

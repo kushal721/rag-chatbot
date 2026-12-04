@@ -32,6 +32,8 @@ import {
 import {
   demoEvalDetail,
   demoEvalRuns,
+  demoInsights,
+  type InsightsOut,
   demoLiveReport,
   type EvalRunDetail,
   type EvalRunPage,
@@ -91,6 +93,7 @@ export interface ReviewSource {
   approve: (id: string, template: string | null, reviewBy: string | null) => Promise<Approved>;
   outOfScope: (id: string, note: string | null) => Promise<void>;
   docsMissing: (id: string, note: string) => Promise<void>;
+  setTopic: (id: string, topic: string | null) => Promise<void>;
 }
 
 const LISTS: ReviewList[] = ["unanswered", "thumbs_down", "recheck"];
@@ -150,6 +153,9 @@ export function useReviewSource(): ReviewSource {
         docsMissing: async (id, note) => {
           await call(`/admin/groups/${id}/docs-missing`, { method: "POST", body: JSON.stringify({ note }) });
         },
+        setTopic: async (id, topic) => {
+          await call(`/admin/groups/${id}`, { method: "PATCH", body: JSON.stringify({ topic: topic ?? "" }) });
+        },
       };
     }
 
@@ -186,6 +192,7 @@ export function useReviewSource(): ReviewSource {
       },
       outOfScope: async (id, note) => edits.outOfScope(id, note),
       docsMissing: async (id, note) => edits.docsMissing(id, note),
+      setTopic: async (id, topic) => edits.setTopic(id, topic),
     };
   }, [token, call, state, edits]);
 }
@@ -786,6 +793,7 @@ export interface ReportsSource {
   exportLive: ((query: LiveQuery, format: "md" | "csv") => Promise<string>) | null;
   evalRuns: (page: number) => Promise<EvalRunPage>;
   evalRun: (id: string) => Promise<EvalRunDetail | null>;
+  insights: (days: number) => Promise<InsightsOut>;
 }
 
 export function useReportsSource(): ReportsSource {
@@ -816,6 +824,7 @@ export function useReportsSource(): ReportsSource {
               throw e;
             }
           }),
+        insights: (days) => guard(() => adminFetch<InsightsOut>(token, `/admin/insights?days=${days}`)),
       };
     }
     return {
@@ -824,6 +833,7 @@ export function useReportsSource(): ReportsSource {
       exportLive: null,
       evalRuns: async () => ({ page: 1, page_size: 20, total: demoEvalRuns.length, items: demoEvalRuns }),
       evalRun: async (id) => demoEvalDetail(id),
+      insights: async (days) => demoInsights(state.groups, days, state.now, business.timezone),
     };
-  }, [token, signOut, state.now]);
+  }, [token, signOut, state.now, state.groups]);
 }

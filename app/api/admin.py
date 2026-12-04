@@ -27,14 +27,14 @@ from app.ingest.index import IngestError, ingest_document
 from app.ingest.parse import FrontMatter
 from app.pipeline import review
 from app.pipeline.verified import TemplateIssue
-from app.privacy import client_hash
+from app.privacy import client_hash, mask
 from app.repo import Repos
 from app.repo.documents import DocumentRecord
 from app.repo.eval_runs import EvalRun, case_label
 from app.repo.review import AlreadyApprovedError, GroupDetail
 from app.repo.settings import BOT_ENABLED, bot_enabled
 from app.repo.verified import NotActiveError, Revision, VerifiedAnswer
-from app.reports import live_report
+from app.reports import insights, live_report
 from app.reports.grading import changes
 
 logger = logging.getLogger(__name__)
@@ -344,6 +344,50 @@ def literal_values_error(issues: Sequence[TemplateIssue]) -> JSONResponse:
             ],
         },
     )
+
+
+MAX_CANONICAL_CHARS = 500
+MAX_TOPIC_CHARS = 40
+
+
+class GroupEdit(BaseModel):
+    canonical_question: str | None = Field(default=None, max_length=MAX_CANONICAL_CHARS)
+    topic: str | None = Field(default=None, max_length=MAX_TOPIC_CHARS)  # empty or null clears
+
+
+@router.patch("/groups/{group_id}")
+async def edit_group(group_id: uuid.UUID, body: GroupEdit, request: Request) -> GroupOut:
+    """Edit the canonical question (masked, re-embedded so new questions group by it) and the
+    topic (for insights). Fields left out are kept."""
+    repos = _repos(request)
+    current = await repos.question_groups.get(group_id)
+    if current is None:
+        raise HTTPException(404, "No such question group.")
+    question = current.canonical_question
+    embedding = None
+    if "canonical_question" in body.model_fields_set:
+        question = mask(" ".join((body.canonical_question or "").split()))
+        if not question:
+            raise HTTPException(422, "The question can't be empty.")
+    if question != current.canonical_question:
+        embedder: Embedder | None = request.app.state.embedder
+        if embedder is None:
+            raise HTTPException(503, "Changing the question needs embeddings (GEMINI_API_KEY).")
+        try:
+            [embedding] = await embedder.embed([question], "query")
+        except EmbeddingError:
+            logger.exception("embedding an edited canonical question failed")
+            raise HTTPException(503, "Embedding the new question failed; try again.") from None
+    topic = current.topic
+    if "topic" in body.model_fields_set:
+        topic = " ".join((body.topic or "").split()).lower() or None
+    edited = await repos.question_groups.edit(
+        group_id, canonical_question=question, embedding=embedding, topic=topic
+    )
+    if edited is None:
+        raise HTTPException(404, "No such question group.")
+    logger.info("question group edited", extra={"group_id": str(group_id)})
+    return _group_out(await _detail(repos, group_id))
 
 
 @router.post("/groups/{group_id}/approve", response_model=ApproveResponse)
@@ -1048,3 +1092,37 @@ def _report_name(period: live_report.Period, today: date) -> str:
     if period.from_day is not None and period.to_day is not None:
         return f"live-report-{period.from_day.isoformat()}-to-{period.to_day.isoformat()}"
     return f"live-report-last-{period.last_n}-{today.isoformat()}"
+
+
+# --- business insights (docs/accuracy-reports.md §3) ------------------------------------------
+
+INSIGHTS_DEFAULT_DAYS = 30
+INSIGHTS_MAX_DAYS = 365
+
+
+@router.get("/insights", response_model=None)
+async def get_insights(
+    request: Request,
+    days: Annotated[int, Query(ge=1, le=INSIGHTS_MAX_DAYS)] = INSIGHTS_DEFAULT_DAYS,
+) -> JSONResponse:
+    """Top questions and their trend, unmet demand, topics, weekly volume and fallback rate,
+    busiest hours: the last `days` days compared with the `days` before."""
+    repos = _repos(request)
+    settings: Settings = request.app.state.settings
+    business: BusinessConfig = request.app.state.business
+    tz = ZoneInfo(business.timezone)
+    now: datetime = request.app.state.clock.now()
+    w = insights.window(days, now, tz)
+    rows = await repos.reports.log_between(w.previous_start, w.end)
+    result = insights.build(
+        w=w,
+        rows=rows,
+        groups=await repos.reports.groups(insights.group_ids(rows)),
+        top=await repos.reports.top_groups(insights.TOP),
+        unmet=await repos.reports.unmet_demand(insights.UNMET),
+        topic_counts=await repos.reports.topic_counts(),
+        now=now,
+        tz=tz,
+        log_retention_days=settings.log_retention_days,
+    )
+    return JSONResponse(jsonable_encoder(result))

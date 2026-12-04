@@ -10,7 +10,8 @@ import hashlib
 import math
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
@@ -19,6 +20,7 @@ from app.embeddings import EmbeddingTask
 from app.livedata.sheets import Cell, SheetReadError
 from app.llm import LLMError, LLMResponse, Message, Tool
 from app.repo import Repos
+from app.repo.cleanup import REVIEW_DATE_PASSED
 from app.repo.documents import (
     RECHECK_DOCUMENT_RETIRED,
     RECHECK_DOCUMENT_UPDATED,
@@ -28,7 +30,7 @@ from app.repo.documents import (
     NewDocument,
     StoredVersion,
 )
-from app.repo.eval_cases import EvalCaseDef, SeedCounts
+from app.repo.eval_cases import ApprovedCase, EvalCaseDef, SeedCounts
 from app.repo.eval_runs import (
     EvalRun,
     NewResult,
@@ -544,6 +546,7 @@ class FakeEvalCase:
     verified_answer_id: uuid.UUID
     expected_outcome: str = "answer"
     active: bool = True
+    id: uuid.UUID = field(default_factory=uuid.uuid4)
 
 
 class FakeVerifiedAnswersRepo:
@@ -810,6 +813,24 @@ class FakeQuestionGroupsRepo:
     async def get(self, group_id: uuid.UUID) -> QuestionGroup | None:
         return self.groups.get(group_id)
 
+    async def edit(
+        self,
+        group_id: uuid.UUID,
+        *,
+        canonical_question: str,
+        embedding: Sequence[float] | None,
+        topic: str | None,
+    ) -> QuestionGroup | None:
+        g = self.groups.get(group_id)
+        if g is None:
+            return None
+        self.groups[group_id] = dataclasses.replace(
+            g, canonical_question=canonical_question, topic=topic
+        )
+        if embedding is not None:
+            self.embeddings[group_id] = list(embedding)
+        return self.groups[group_id]
+
     async def flag_thumbs_down(self, group_id: uuid.UUID) -> None:
         g = self.groups.get(group_id)
         if g is None:
@@ -1039,8 +1060,36 @@ class FakeReportsRepo:
 
     def _group_row(self, g: QuestionGroup) -> GroupRow:
         return GroupRow(
-            g.id, g.canonical_question, g.ask_count, g.last_asked, g.review_status, tuple(g.flags)
+            g.id,
+            g.canonical_question,
+            g.ask_count,
+            g.last_asked,
+            g.review_status,
+            tuple(g.flags),
+            g.topic,
+            g.admin_note,
         )
+
+    def _most_asked(self, groups: Iterable[QuestionGroup]) -> list[QuestionGroup]:
+        chosen = sorted(groups, key=lambda g: str(g.id))
+        chosen.sort(key=lambda g: (g.ask_count, g.last_asked), reverse=True)
+        return chosen
+
+    async def top_groups(self, limit: int) -> list[GroupRow]:
+        return [self._group_row(g) for g in self._most_asked(self.groups_repo.groups.values())][
+            :limit
+        ]
+
+    async def unmet_demand(self, limit: int) -> list[GroupRow]:
+        unmet = [
+            g
+            for g in self.groups_repo.groups.values()
+            if g.review_status == "out_of_scope" or "docs_missing" in g.flags
+        ]
+        return [self._group_row(g) for g in self._most_asked(unmet)][:limit]
+
+    async def topic_counts(self) -> dict[str | None, int]:
+        return dict(Counter(g.topic for g in self.groups_repo.groups.values()))
 
     async def groups(self, ids: Sequence[uuid.UUID]) -> list[GroupRow]:
         return [self._group_row(g) for g in self.groups_repo.groups.values() if g.id in ids]
@@ -1068,12 +1117,58 @@ class FakeReportsRepo:
         return FreshnessCounts(stale, recheck)
 
 
+class FakeCleanupRepo:
+    """Cleanup over the fake log, groups and verified answers (FakeRepo links them)."""
+
+    def __init__(
+        self,
+        log: FakeQuestionLogRepo,
+        groups: FakeQuestionGroupsRepo,
+        verified: FakeVerifiedAnswersRepo,
+    ) -> None:
+        self.log, self.groups, self.verified = log, groups, verified
+
+    async def delete_logs_before(self, cutoff: datetime) -> int:
+        old = [i for i, e in self.log.entries.items() if e.created_at < cutoff]
+        for log_id in old:
+            del self.log.entries[log_id]
+            self.log.group_ids.pop(log_id, None)
+            self.log.feedback.pop(log_id, None)
+        self.log.rows = [r for r in self.log.rows if r.created_at >= cutoff]
+        for g in list(self.groups.groups.values()):
+            if g.latest_log_id in old:
+                self.groups.groups[g.id] = dataclasses.replace(g, latest_log_id=None)
+        return len(old)
+
+    async def flag_review_passed(self, today: date) -> int:
+        due = [
+            a
+            for a in self.verified.answers.values()
+            if a.status == "active"
+            and not a.needs_recheck
+            and a.review_by is not None
+            and a.review_by < today
+        ]
+        for a in due:
+            self.verified.answers[a.id] = dataclasses.replace(
+                a, needs_recheck=True, recheck_reason=REVIEW_DATE_PASSED
+            )
+        return len(due)
+
+
 class FakeEvalCasesRepo:
     """Manual evaluation cases by slug, with their `active` flag and row id."""
 
     def __init__(self) -> None:
         self.cases: dict[str, tuple[EvalCaseDef, bool]] = {}
         self.ids: dict[str, uuid.UUID] = {}
+        # Cases from approval: `production` is what approved_cases() reads (the production
+        # database), `approved` what import_approved() wrote: id -> (case, verified id, active).
+        self.production: list[ApprovedCase] = []
+        self.approved: dict[uuid.UUID, tuple[ApprovedCase, uuid.UUID, bool]] = {}
+        self.approvals: list[FakeEvalCase] | None = None
+        self.verified: FakeVerifiedAnswersRepo | None = None
+        self.documents: FakeDocumentsRepo | None = None
 
     async def seed_manual(self, cases: Sequence[EvalCaseDef]) -> SeedCounts:
         added = changed = unchanged = 0
@@ -1096,6 +1191,58 @@ class FakeEvalCasesRepo:
     async def manual_cases(self) -> list[tuple[EvalCaseDef, bool]]:
         return [self.cases[s] for s in sorted(self.cases)]
 
+    async def approved_cases(self) -> list[ApprovedCase]:
+        """`production`, then the cases approval wrote (FakeRepo links `approvals`)."""
+        derived = []
+        for c in self.approvals if self.approvals is not None else []:
+            answer = (
+                None if self.verified is None else self.verified.answers.get(c.verified_answer_id)
+            )
+            if not c.active or answer is None or answer.status != "active":
+                continue
+            slugs = set()
+            if self.documents is not None:
+                slugs = {
+                    self.documents.documents[d].slug
+                    for d in answer.related_document_ids
+                    if d in self.documents.documents
+                }
+            derived.append(
+                ApprovedCase(
+                    c.id,
+                    c.question,
+                    c.expected_outcome,  # type: ignore[arg-type]
+                    tuple(dict(x) for x in c.live_checks),
+                    answer.question,
+                    answer.answer_template,
+                    answer.review_by,
+                    tuple(sorted(slugs)),
+                )
+            )
+        return [*self.production, *derived]
+
+    async def import_approved(
+        self, items: Sequence[tuple[ApprovedCase, uuid.UUID]]
+    ) -> tuple[int, int]:
+        wanted = {case.case_id for case, _ in items}
+        deactivated = 0
+        for case_id, (case, verified_id, active) in list(self.approved.items()):
+            if active and case_id not in wanted:
+                self.approved[case_id] = (case, verified_id, False)
+                deactivated += 1
+        for case, verified_id in items:
+            self.approved[case.case_id] = (case, verified_id, True)
+        return len(items), deactivated
+
+    def approved_def(self, case: ApprovedCase) -> EvalCaseDef:
+        return EvalCaseDef(
+            case_label(case.case_id, None),
+            case.question,
+            "verified",
+            case.expected_outcome,
+            live_checks=case.live_checks,
+        )
+
 
 _VERDICT_ORDER = {"wrong": 0, "safe_fallback": 1, "correct": 2}
 
@@ -1109,11 +1256,17 @@ class FakeEvalRunsRepo:
         self.result_rows: dict[uuid.UUID, list[NewResult]] = {}
 
     async def active_cases(self) -> list[StoredCase]:
-        return [
+        manual = [
             StoredCase(self.cases.ids[slug], "manual", case)
             for slug, (case, active) in sorted(self.cases.cases.items())
             if active
         ]
+        approved = [
+            StoredCase(case_id, "verified_answer", self.cases.approved_def(case))
+            for case_id, (case, _, active) in self.cases.approved.items()
+            if active
+        ]
+        return manual + approved
 
     async def start_run(self, run: NewRun) -> EvalRun:
         stored = EvalRun(
@@ -1163,13 +1316,14 @@ class FakeEvalRunsRepo:
 
     async def results(self, run_id: uuid.UUID) -> list[RunResult]:
         by_id = {self.cases.ids[slug]: case for slug, (case, _) in self.cases.cases.items()}
+        approved = {i: self.cases.approved_def(c) for i, (c, _, _) in self.cases.approved.items()}
         out = []
         for r in self.result_rows.get(run_id, []):
-            case = by_id[r.case_id]
+            case = by_id.get(r.case_id) or approved[r.case_id]
             out.append(
                 RunResult(
                     r.case_id,
-                    case.slug,
+                    None if r.case_id in approved else case.slug,
                     case.question,
                     case.category,
                     case.expected_outcome,
@@ -1196,12 +1350,15 @@ class FakeEvalRunsRepo:
         self.runs[run.id] = copy.deepcopy(run)
         self.result_rows[run.id] = []
         for r in results:
-            if r.case.slug not in self.cases.ids:
+            if r.case_id is not None:
+                if r.case_id not in self.cases.approved:
+                    continue
+            elif r.case.slug not in self.cases.ids:
                 self.cases.ids[r.case.slug] = uuid.uuid4()
                 self.cases.cases[r.case.slug] = (r.case, True)
             self.result_rows[run.id].append(
                 NewResult(
-                    self.cases.ids[r.case.slug],
+                    r.case_id if r.case_id is not None else self.cases.ids[r.case.slug],
                     r.outcome,
                     r.verdict,
                     r.llm_confidence,
@@ -1226,6 +1383,7 @@ class FakeRepo(Repos):
     eval_cases: FakeEvalCasesRepo = field(default_factory=FakeEvalCasesRepo)
     eval_runs: FakeEvalRunsRepo = field(init=False)
     reports: FakeReportsRepo = field(init=False)
+    cleanup: FakeCleanupRepo = field(init=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "eval_runs", FakeEvalRunsRepo(self.eval_cases))
@@ -1233,6 +1391,9 @@ class FakeRepo(Repos):
             self,
             "reports",
             FakeReportsRepo(self.question_log, self.question_groups, self.review, self.verified),
+        )
+        object.__setattr__(
+            self, "cleanup", FakeCleanupRepo(self.question_log, self.question_groups, self.verified)
         )
         object.__setattr__(self, "retrieval", FakeRetrievalRepo(self.documents))
         if self.question_groups.verified is None:
@@ -1244,6 +1405,9 @@ class FakeRepo(Repos):
         self.review.verified = self.verified
         self.verified.groups = self.question_groups.groups
         self.verified.eval_cases = self.review.eval_cases
+        self.eval_cases.approvals = self.review.eval_cases
+        self.eval_cases.verified = self.verified
+        self.eval_cases.documents = self.documents
 
 
 class FakeSheets:

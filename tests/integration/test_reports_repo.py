@@ -196,6 +196,34 @@ class ReportsContract:
 
         assert await repos.reports.freshness(date(2027, 1, 9)) == FreshnessCounts(1, 2)
 
+    async def test_insight_reads(self, repos: Repos) -> None:
+        small = await group(repos, "small", asks=1, axis_i=1)
+        big = await group(repos, "big", asks=4, axis_i=2)
+        out = await group(repos, "Mustang?", asks=3, status="out_of_scope", axis_i=3)
+        missing = await group(repos, "Vegan food?", asks=2, axis_i=4)
+        await repos.review.mark_docs_missing(missing, "Add to the FAQ", at=NOW)
+        await repos.review.mark_out_of_scope(out, "Not ours", at=NOW)
+        for g, topic in ((big, "prices"), (out, "treks"), (missing, "prices")):
+            current = await repos.question_groups.get(g)
+            assert current is not None
+            await repos.question_groups.edit(
+                g, canonical_question=current.canonical_question, embedding=None, topic=topic
+            )
+
+        top = await repos.reports.top_groups(2)
+        assert [(r.id, r.ask_count, r.topic) for r in top] == [
+            (big, 4, "prices"),
+            (out, 3, "treks"),
+        ]
+        unmet = await repos.reports.unmet_demand(10)
+        assert [(r.id, r.review_status, r.admin_note) for r in unmet] == [
+            (out, "out_of_scope", "Not ours"),
+            (missing, "needs_review", "Add to the FAQ"),
+        ]
+        assert unmet[1].flags == ("docs_missing",)
+        assert await repos.reports.topic_counts() == {"prices": 2, "treks": 1, None: 1}
+        assert small not in [r.id for r in unmet]
+
 
 class TestFakeReports(ReportsContract):
     @pytest.fixture

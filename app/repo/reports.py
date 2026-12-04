@@ -32,6 +32,8 @@ class GroupRow:
     last_asked: datetime
     review_status: str
     flags: tuple[str, ...]
+    topic: str | None = None
+    admin_note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,18 @@ class ReportsRepo(Protocol):
 
     async def freshness(self, today: date) -> FreshnessCounts: ...
 
+    async def top_groups(self, limit: int) -> list[GroupRow]:
+        """All time: most asked first."""
+        ...
+
+    async def unmet_demand(self, limit: int) -> list[GroupRow]:
+        """Groups marked out of scope or flagged docs missing, most asked first."""
+        ...
+
+    async def topic_counts(self) -> dict[str | None, int]:
+        """Groups per topic; None = no topic."""
+        ...
+
 
 def _log(row: dict[str, Any]) -> LogRow:
     return LogRow(
@@ -91,6 +105,8 @@ def _group(row: dict[str, Any]) -> GroupRow:
         last_asked=row["last_asked"],
         review_status=row["review_status"],
         flags=tuple(row["flags"]),
+        topic=row["topic"],
+        admin_note=row["admin_note"],
     )
 
 
@@ -135,7 +151,8 @@ class PgReportsRepo:
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 """
-                select id, canonical_question, ask_count, last_asked, review_status, flags
+                select id, canonical_question, ask_count, last_asked, review_status, flags, topic,
+                       admin_note
                 from question_groups
                 where id = any(%s)
                 """,
@@ -147,7 +164,8 @@ class PgReportsRepo:
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 """
-                select id, canonical_question, ask_count, last_asked, review_status, flags
+                select id, canonical_question, ask_count, last_asked, review_status, flags, topic,
+                       admin_note
                 from question_groups
                 where review_status = 'needs_review'
                 order by ask_count desc, last_asked desc, id
@@ -188,3 +206,39 @@ class PgReportsRepo:
         if row is None:  # pragma: no cover - a select without from always returns a row
             raise RuntimeError("freshness query returned nothing")
         return FreshnessCounts(int(row["stale"]), int(row["recheck"]))
+
+    async def top_groups(self, limit: int) -> list[GroupRow]:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                select id, canonical_question, ask_count, last_asked, review_status, flags, topic,
+                       admin_note
+                from question_groups
+                order by ask_count desc, last_asked desc, id
+                limit %s
+                """,
+                (limit,),
+            )
+            return [_group(row) for row in await cur.fetchall()]
+
+    async def unmet_demand(self, limit: int) -> list[GroupRow]:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                select id, canonical_question, ask_count, last_asked, review_status, flags, topic,
+                       admin_note
+                from question_groups
+                where review_status = 'out_of_scope' or 'docs_missing' = any(flags)
+                order by ask_count desc, last_asked desc, id
+                limit %s
+                """,
+                (limit,),
+            )
+            return [_group(row) for row in await cur.fetchall()]
+
+    async def topic_counts(self) -> dict[str | None, int]:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "select topic, count(*) as n from question_groups group by topic"
+            )
+            return {row["topic"]: int(row["n"]) for row in await cur.fetchall()}

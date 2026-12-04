@@ -703,3 +703,38 @@ fieldset.field {
   border-radius: 999px;
   background: var(--accent);
 }
+
+/* Insights (#31) */
+.trend {
+  font-weight: 700;
+}
+
+.trend--up,
+.trend--new {
+  color: var(--ok);
+}
+
+.trend--down {
+  color: var(--accent-dark);
+}
+
+.trend--same {
+  color: var(--muted);
+}
+
+.unmet li {
+  margin-bottom: 0.5rem;
+}
+
+.inline-form {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.inline-form input {
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}

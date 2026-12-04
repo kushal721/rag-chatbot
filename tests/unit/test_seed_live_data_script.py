@@ -28,7 +28,7 @@ def write_seed(folder: Path, csv: str, definitions: str = DEFINITIONS) -> Path:
 
 def test_committed_seed_is_valid() -> None:
     sets = {s.definition.name: s for s in load_seed(SEED)}
-    assert sorted(sets) == ["departures", "offers", "permit_fees", "trek_prices"]
+    assert sorted(sets) == ["booking_terms", "departures", "offers", "permit_fees", "trek_prices"]
     prices = dict(sets["trek_prices"].rows)
     assert sorted(prices) == ["abc", "ebc", "langtang", "manaslu", "poon_hill"]
     assert prices["abc"]["price_usd"] == 950
@@ -40,6 +40,7 @@ def test_committed_seed_is_valid() -> None:
     assert fees["acap"] == {"permit_name": fees["acap"]["permit_name"], "fee_npr": 3000}
     assert fees["manaslu_rap"]["fee_usd"] == 100
     assert dict(sets["offers"].rows)["group4"]["discount_percent"] == 10
+    assert dict(sets["booking_terms"].rows)["standard"]["deposit_percent"] == 20
 
 
 async def test_seed_creates_then_is_idempotent(capsys: pytest.CaptureFixture[str]) -> None:
@@ -48,8 +49,9 @@ async def test_seed_creates_then_is_idempotent(capsys: pytest.CaptureFixture[str
     out = capsys.readouterr().out
     assert "created  trek_prices: 5 added, 0 changed, 0 unchanged" in out
     assert "created  departures: 7 added" in out
-    assert "Done: 4 data set(s)." in out
+    assert "Done: 5 data set(s)." in out
     assert [d.name for d in await repo.list_datasets()] == [
+        "booking_terms",
         "departures",
         "offers",
         "permit_fees",
