@@ -247,6 +247,7 @@ export interface LiveDatasetOut {
   stale: boolean;
   last_synced_at: string | null;
   last_sync_status: string | null;
+  sheet: { sheet_url: string; sheet_range: string; column_map: Record<string, string> } | null;
 }
 
 export interface LiveRowOut {
@@ -270,4 +271,40 @@ export interface ImportOut {
   counts: { added: number; changed: number; unchanged: number };
   rows: { line: number; key: string; change: "added" | "changed" | "unchanged" }[];
   problems: { line: number; column: string | null; message: string }[];
+}
+
+// --- Google Sheet link (#26) ------------------------------------------------------------------
+
+export interface SheetProblemOut {
+  row: number | null;
+  column: string | null;
+  message: string;
+}
+
+export interface SheetPreviewOut {
+  header: string[];
+  column_map: Record<string, string>;
+  counts: { added: number; changed: number; unchanged: number; removed: number };
+  problems: SheetProblemOut[];
+  error: string | null; // read, but can't be synced as mapped: fix the map and test again
+}
+
+export interface SyncOut {
+  status: "ok" | "partial" | "failed";
+  added: number;
+  changed: number;
+  unchanged: number;
+  removed: number;
+  problems: SheetProblemOut[];
+}
+
+export interface SyncRunOut {
+  id: number;
+  started_at: string;
+  finished_at: string | null;
+  status: "ok" | "partial" | "failed" | null;
+  added: number | null;
+  changed: number | null;
+  removed: number | null;
+  errors: SheetProblemOut[];
 }

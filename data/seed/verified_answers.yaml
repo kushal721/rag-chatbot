@@ -1,0 +1,46 @@
+# Seed verified answers for the `verified` evaluation category (docs/accuracy-reports.md §1).
+# Loaded into the test database by the evaluation runner's --prepare step (#29), which embeds
+# each question. Validated in CI by tests/unit/test_eval_seed.py.
+#
+# Templates never contain literal live values (answer-pipeline.md §6): prices, fees, discounts,
+# dates and seat counts are placeholders {dataset.field:key|format}, filled at answer time.
+# related_documents are document slugs from data/sample-docs.
+
+- id: abc-price
+  question: "How much does the Annapurna Base Camp trek cost?"
+  answer_template: >-
+    The Annapurna Base Camp trek costs {trek_prices.price_usd:abc|usd} per person for the
+    {trek_prices.days:abc}-day trek from Kathmandu. The price includes permits, a licensed
+    guide, teahouse lodging and three meals a day on the trail.
+  related_documents: [abc-trek]
+
+- id: group-discount
+  question: "Do you give a discount for groups?"
+  answer_template: >-
+    Yes. Groups of 4 or more people booking together on the same departure get
+    {offers.discount_percent:group4|percent} off the trek price. The offer runs until
+    {offers.valid_until:group4|date}.
+
+- id: acap-fee
+  question: "How much is the Annapurna Conservation Area Permit?"
+  answer_template: >-
+    The Annapurna Conservation Area Permit (ACAP) costs {permit_fees.fee_npr:acap|npr} per
+    person. You need it for the Annapurna Base Camp and Poon Hill treks, and we apply for it
+    for you once you send your passport details.
+  related_documents: [permits]
+
+- id: manaslu-solo
+  question: "Can I do the Manaslu Circuit trek on my own?"
+  answer_template: >-
+    Not on your own. Manaslu is a restricted area, so the permit needs at least two trekkers
+    and a licensed guide for the whole trek. If you're travelling alone, we can try to pair you
+    with another trekker on the same dates.
+  related_documents: [manaslu-trek, permits, faq]
+
+- id: travel-insurance
+  question: "Do I need travel insurance for the trek?"
+  answer_template: >-
+    Yes, it's required. Your travel insurance must cover emergency helicopter evacuation and
+    medical treatment at altitudes up to 6,000 m. We ask for your policy details before the
+    trek starts.
+  related_documents: [faq, altitude-safety]

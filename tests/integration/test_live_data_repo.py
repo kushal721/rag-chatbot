@@ -16,6 +16,7 @@ from app.repo.live_data import (
     FieldDef,
     LiveDataRepo,
     PgLiveDataRepo,
+    SheetLink,
     UnknownDatasetError,
     changed_fact_ids,
 )
@@ -163,6 +164,55 @@ class LiveDataContract:
         await repo.delete_fact("trek_prices", "ebc", "admin")
         assert await is_stale(other)
         assert not await is_stale(days)
+
+    async def test_link_and_unlink_sheet(self, repo: LiveDataRepo) -> None:
+        await repo.create_dataset(PRICES)
+        link = SheetLink("sheet-id-1234567890abcdef", "Prices!A1:D20", {"Trek": "key"})
+        linked = await repo.link_sheet("trek_prices", link)
+        assert (linked.source, linked.sheet) == ("sheet", link)
+        assert await repo.get_dataset("trek_prices") == linked
+        unlinked = await repo.unlink_sheet("trek_prices")
+        assert (unlinked.source, unlinked.sheet) == ("manual", None)
+        with pytest.raises(UnknownDatasetError):
+            await repo.link_sheet("nope", link)
+        with pytest.raises(UnknownDatasetError):
+            await repo.unlink_sheet("nope")
+
+    async def test_sync_runs(self, repo: LiveDataRepo) -> None:
+        await repo.create_dataset(PRICES)
+        first = await repo.start_sync("trek_prices")
+        [running] = await repo.sync_runs("trek_prices")
+        assert (running.id, running.status, running.finished_at) == (first, None, None)
+        errors = [{"row": 4, "column": "Price", "message": "'x' is not an amount of money"}]
+        await repo.finish_sync(first, "partial", 1, 2, 3, errors)
+        synced = await repo.get_dataset("trek_prices")
+        assert synced is not None
+        assert synced.last_sync_status == "partial"
+        assert synced.last_synced_at is not None
+
+        second = await repo.start_sync("trek_prices")
+        await repo.finish_sync(
+            second, "failed", 0, 0, 0, [{"row": None, "column": None, "message": "x"}]
+        )
+        failed = await repo.get_dataset("trek_prices")
+        assert failed is not None
+        assert (failed.last_sync_status, failed.last_synced_at) == ("failed", synced.last_synced_at)
+
+        runs = await repo.sync_runs("trek_prices")
+        assert [r.id for r in runs] == [second, first]
+        assert (runs[1].status, runs[1].added, runs[1].changed, runs[1].removed) == (
+            "partial",
+            1,
+            2,
+            3,
+        )
+        assert runs[1].errors == errors
+        assert runs[1].finished_at is not None
+        assert len(await repo.sync_runs("trek_prices", limit=1)) == 1
+        with pytest.raises(UnknownDatasetError):
+            await repo.sync_runs("nope")
+        with pytest.raises(UnknownDatasetError):
+            await repo.start_sync("nope")
 
 
 def test_changed_fact_ids() -> None:

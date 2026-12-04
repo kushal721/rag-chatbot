@@ -1,4 +1,5 @@
-"""Live data management (#25; FR-15, FR-17): data sets, rows, history, CSV import / export.
+"""Live data management (#25, #26; FR-15 to FR-17): data sets, rows, history, CSV import /
+export, and the Google Sheet link (test sync, link, sync now, unlink, sync log).
 
 Every route is behind `require_admin`. Rows of a sheet-linked data set are read-only here
 (`409`): the sheet is their source (#26). Every write goes through the shared parser in
@@ -26,6 +27,20 @@ from app.livedata.service import (
     read_csv,
     write_csv,
 )
+from app.livedata.sheets import (
+    RowProblem,
+    SheetError,
+    SheetReader,
+    SheetReadError,
+    SyncReport,
+    cell_text,
+    default_column_map,
+    header_row,
+    is_csv_link,
+    parse_sheet_url,
+    plan_sync,
+    sync_dataset,
+)
 from app.repo import Repos
 from app.repo.live_data import (
     DatasetDef,
@@ -36,6 +51,7 @@ from app.repo.live_data import (
     LiveDataset,
     LiveFact,
     Scalar,
+    SheetLink,
     UnknownDatasetError,
 )
 
@@ -61,6 +77,12 @@ class DatasetIn(BaseModel):
     fields: builtins.list[FieldIO] = Field(min_length=1, max_length=50)
 
 
+class SheetOut(BaseModel):
+    sheet_url: str  # a link to open the sheet
+    sheet_range: str
+    column_map: dict[str, str]  # sheet column -> data set column
+
+
 class DatasetOut(BaseModel):
     name: str
     title: str
@@ -74,10 +96,13 @@ class DatasetOut(BaseModel):
     stale: bool  # older than LIVE_DATA_STALE_DAYS
     last_synced_at: datetime | None
     last_sync_status: str | None
+    sheet: SheetOut | None
 
 
 class DatasetList(BaseModel):
     items: builtins.list[DatasetOut]
+    # Share a sheet with this address (Viewer) to link it; None: only published CSV links work.
+    service_account_email: str | None
 
 
 class RowOut(BaseModel):
@@ -153,7 +178,27 @@ def _dataset_out(dataset: LiveDataset, rows: int, request: Request) -> DatasetOu
         stale=is_stale(dataset, request.app.state.clock.now(), settings.live_data_stale_days),
         last_synced_at=dataset.last_synced_at,
         last_sync_status=dataset.last_sync_status,
+        sheet=None
+        if dataset.sheet is None
+        else SheetOut(
+            sheet_url=_sheet_url(dataset.sheet.sheet_id),
+            sheet_range=dataset.sheet.sheet_range,
+            column_map=dict(dataset.sheet.column_map),
+        ),
     )
+
+
+def _sheet_url(sheet_id: str) -> str:
+    if is_csv_link(sheet_id):
+        return sheet_id
+    return f"https://docs.google.com/spreadsheets/d/{sheet_id}"
+
+
+def _reader(request: Request) -> SheetReader:
+    reader: SheetReader | None = getattr(request.app.state, "sheets", None)
+    if reader is None:  # pragma: no cover - created at startup
+        raise HTTPException(503, "Sheet sync isn't available on this server.")
+    return reader
 
 
 def _row_out(fact: LiveFact) -> RowOut:
@@ -190,11 +235,13 @@ async def _rows(repos: Repos, name: str) -> list[LiveFact]:
 async def list_datasets(request: Request) -> DatasetList:
     repos = _repos(request)
     counts = await repos.live_data.count_rows()
+    reader: SheetReader | None = getattr(request.app.state, "sheets", None)
     return DatasetList(
         items=[
             _dataset_out(d, counts.get(d.name, 0), request)
             for d in await repos.live_data.list_datasets()
-        ]
+        ],
+        service_account_email=None if reader is None else reader.service_account_email,
     )
 
 
@@ -351,4 +398,177 @@ async def export_csv(dataset: str, request: Request) -> Response:
         content=write_csv(definition, rows),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{dataset}.csv"'},
+    )
+
+
+# --- Google Sheet link (#26; FR-16, ADR-0006) -------------------------------------------------
+
+
+class SheetIn(BaseModel):
+    sheet_url: str = Field(min_length=1, max_length=2000)
+    sheet_range: str = Field(min_length=1, max_length=200)
+    # Sheet column -> data set column. Omitted: columns named like the data set's are used.
+    column_map: dict[str, str] | None = None
+
+
+class SheetProblemOut(BaseModel):
+    row: int | None
+    column: str | None
+    message: str
+
+
+class SheetPreviewOut(BaseModel):
+    """The test sync: what linking would do, with nothing written."""
+
+    header: builtins.list[str]
+    column_map: dict[str, str]
+    counts: dict[str, int]  # added, changed, unchanged, removed
+    problems: builtins.list[SheetProblemOut]  # rows that would be skipped
+    error: str | None  # the sheet was read but can't be synced as mapped (fix and test again)
+
+
+class SyncOut(BaseModel):
+    status: Literal["ok", "partial", "failed"]
+    added: int
+    changed: int
+    unchanged: int
+    removed: int
+    problems: builtins.list[SheetProblemOut]
+
+
+class LinkOut(BaseModel):
+    dataset: DatasetOut
+    sync: SyncOut
+
+
+class SyncRunOut(BaseModel):
+    id: int
+    started_at: datetime
+    finished_at: datetime | None
+    status: str | None
+    added: int | None
+    changed: int | None
+    removed: int | None
+    errors: builtins.list[SheetProblemOut]
+
+
+class SyncRunList(BaseModel):
+    items: builtins.list[SyncRunOut]
+
+
+def _problems(problems: builtins.list[RowProblem]) -> builtins.list[SheetProblemOut]:
+    return [SheetProblemOut(row=p.row, column=p.column, message=p.message) for p in problems]
+
+
+def _sync_out(report: SyncReport) -> SyncOut:
+    return SyncOut(
+        status=report.status,
+        added=report.added,
+        changed=report.changed,
+        unchanged=report.unchanged,
+        removed=report.removed,
+        problems=_problems(report.problems),
+    )
+
+
+async def _linked(repos: Repos, name: str) -> LiveDataset:
+    dataset = await _dataset(repos, name)
+    if dataset.sheet is None:
+        raise HTTPException(409, f"{name} isn't linked to a Google Sheet.")
+    return dataset
+
+
+@router.post("/{dataset}/sheet", response_model=None)
+async def link_sheet(
+    dataset: str, body: SheetIn, request: Request, dry_run: bool = False
+) -> SheetPreviewOut | LinkOut:
+    """Test sync first (read and validate, nothing written); without `dry_run`, then link and
+    run the first sync. A sheet that can't be read or used is never linked (`422`)."""
+    repos = _repos(request)
+    reader = _reader(request)
+    definition = (await _dataset(repos, dataset)).definition
+    current = {f.key: f for f in await _rows(repos, dataset)}
+    try:
+        sheet_id = parse_sheet_url(body.sheet_url)
+        first_row = 1 if is_csv_link(sheet_id) else header_row(body.sheet_range)
+        rows = await reader.read(sheet_id, body.sheet_range)
+    except (SheetError, SheetReadError) as exc:
+        raise HTTPException(422, str(exc)) from None
+    header = [cell_text(c, None).strip() for c in rows[0]] if rows else []
+    column_map = (
+        default_column_map(definition, header) if body.column_map is None else body.column_map
+    )
+    try:
+        plan = plan_sync(definition, column_map, rows, first_row, current)
+    except SheetError as exc:
+        if not dry_run:
+            raise HTTPException(422, str(exc)) from None
+        # The sheet was read: return its columns so the admin can fix the map and test again.
+        zero = {"added": 0, "changed": 0, "unchanged": 0, "removed": 0}
+        return SheetPreviewOut(
+            header=header, column_map=column_map, counts=zero, problems=[], error=str(exc)
+        )
+
+    if dry_run:
+        return SheetPreviewOut(
+            header=header,
+            column_map=column_map,
+            counts={
+                "added": plan.count("added"),
+                "changed": plan.count("changed"),
+                "unchanged": plan.count("unchanged"),
+                "removed": len(plan.removals),
+            },
+            problems=_problems(plan.problems),
+            error=None,
+        )
+    linked = await repos.live_data.link_sheet(
+        dataset, SheetLink(sheet_id, body.sheet_range.strip(), column_map)
+    )
+    report = await sync_dataset(repos.live_data, reader, linked)
+    after = await _dataset(repos, dataset)
+    rows_now = len(await _rows(repos, dataset))
+    return LinkOut(dataset=_dataset_out(after, rows_now, request), sync=_sync_out(report))
+
+
+@router.post("/{dataset}/sheet/sync")
+async def sync_now(dataset: str, request: Request) -> SyncOut:
+    repos = _repos(request)
+    linked = await _linked(repos, dataset)
+    return _sync_out(await sync_dataset(repos.live_data, _reader(request), linked))
+
+
+@router.delete("/{dataset}/sheet")
+async def unlink_sheet(dataset: str, request: Request) -> DatasetOut:
+    """Back to manual: the rows stay and become editable here."""
+    repos = _repos(request)
+    await _linked(repos, dataset)
+    unlinked = await repos.live_data.unlink_sheet(dataset)
+    return _dataset_out(unlinked, len(await _rows(repos, dataset)), request)
+
+
+@router.get("/{dataset}/sync-log")
+async def sync_log(
+    dataset: str, request: Request, limit: Annotated[int, Query(ge=1, le=100)] = 20
+) -> SyncRunList:
+    repos = _repos(request)
+    await _dataset(repos, dataset)
+    try:
+        runs = await repos.live_data.sync_runs(dataset, limit=limit)
+    except UnknownDatasetError:
+        raise HTTPException(404, f"No live data set named {dataset!r}.") from None
+    return SyncRunList(
+        items=[
+            SyncRunOut(
+                id=r.id,
+                started_at=r.started_at,
+                finished_at=r.finished_at,
+                status=r.status,
+                added=r.added,
+                changed=r.changed,
+                removed=r.removed,
+                errors=[SheetProblemOut.model_validate(e) for e in r.errors],
+            )
+            for r in runs
+        ]
     )

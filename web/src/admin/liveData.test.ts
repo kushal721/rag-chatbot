@@ -27,7 +27,10 @@ describe("seed data", () => {
   const sets = demoDatasets();
 
   it("loads every data set with its typed fields and rows", () => {
-    expect(sets.map((s) => s.name)).toEqual(["trek_prices", "departures", "offers", "permit_fees"]);
+    expect(sets.map((s) => s.name)).toEqual(["trek_prices", "departures", "offers", "permit_fees", "booking_terms"]);
+    expect(sets.find((s) => s.name === "booking_terms")!.rows).toEqual([
+      expect.objectContaining({ key: "standard", deposit_percent: "20" }),
+    ]);
     const prices = sets.find((s) => s.name === "trek_prices")!;
     expect(prices.fields.find((f) => f.name === "price_usd")).toEqual({
       name: "price_usd",

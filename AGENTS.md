@@ -65,12 +65,17 @@ app/
     parse.py             # PDF/MD/TXT -> text with page numbers
     chunk.py             # heading-aware chunking (keeps tables/lists together)
     index.py             # embed + store chunks, versioning
+    folder.py            # documents in a folder (ingest script, evaluation --prepare)
   livedata/
     service.py           # read/write live_facts, history, staleness
     sheets.py            # Google Sheet sync (one-way, validated)
     tools.py             # LLM tool definitions for live data
+    seed.py              # live data seed folders (seed script, evaluation --prepare)
   reports/
-    eval_runner.py       # offline accuracy evaluation
+    eval_cases.py        # evaluation seed files: loading and cross-checks
+    eval_prepare.py      # evaluation --prepare: migrate, empty, reseed the test database
+    eval_runner.py       # offline accuracy evaluation (CLI)
+    grading.py           # grading table, metrics, Markdown report (pure)
     live_report.py       # period / per-N-questions reports
     insights.py          # top topics, unmet demand, trends
   repo/                  # all SQL, one module per area

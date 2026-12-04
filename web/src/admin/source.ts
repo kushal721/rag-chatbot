@@ -4,6 +4,7 @@
  * care which one they use.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { business } from "../content/business";
 import { fillTemplate, isStale } from "./liveData";
 import {
   AdminApiError,
@@ -13,6 +14,9 @@ import {
   type LiveDatasetOut,
   type LiveHistoryOut,
   type LiveRowOut,
+  type SheetPreviewOut,
+  type SyncOut,
+  type SyncRunOut,
   groupFromApi,
   type ApproveOut,
   type DocumentOut,
@@ -25,6 +29,18 @@ import {
   type RecheckItemOut,
   type ReviewPage,
 } from "./api";
+import {
+  demoEvalDetail,
+  demoEvalRuns,
+  demoInsights,
+  type InsightsOut,
+  demoLiveReport,
+  type EvalRunDetail,
+  type EvalRunPage,
+  type LiveQuery,
+  type LiveReportOut,
+  liveQueryString,
+} from "./reports";
 import { useAdminSession } from "./session";
 import { current, EditError, recheckReason, reviewList, useAdminStore } from "./store";
 import type {
@@ -77,6 +93,7 @@ export interface ReviewSource {
   approve: (id: string, template: string | null, reviewBy: string | null) => Promise<Approved>;
   outOfScope: (id: string, note: string | null) => Promise<void>;
   docsMissing: (id: string, note: string) => Promise<void>;
+  setTopic: (id: string, topic: string | null) => Promise<void>;
 }
 
 const LISTS: ReviewList[] = ["unanswered", "thumbs_down", "recheck"];
@@ -136,6 +153,9 @@ export function useReviewSource(): ReviewSource {
         docsMissing: async (id, note) => {
           await call(`/admin/groups/${id}/docs-missing`, { method: "POST", body: JSON.stringify({ note }) });
         },
+        setTopic: async (id, topic) => {
+          await call(`/admin/groups/${id}`, { method: "PATCH", body: JSON.stringify({ topic: topic ?? "" }) });
+        },
       };
     }
 
@@ -172,6 +192,7 @@ export function useReviewSource(): ReviewSource {
       },
       outOfScope: async (id, note) => edits.outOfScope(id, note),
       docsMissing: async (id, note) => edits.docsMissing(id, note),
+      setTopic: async (id, topic) => edits.setTopic(id, topic),
     };
   }, [token, call, state, edits]);
 }
@@ -458,10 +479,23 @@ export interface DatasetSummary {
   stale: boolean;
 }
 
+export interface SheetInfo {
+  sheet_url: string;
+  sheet_range: string;
+  column_map: Record<string, string>; // sheet column -> data set column
+}
+
 export interface DatasetView {
   dataset: LiveDataset; // rows and history as text, like the admin table
   stale: boolean;
+  sheet: SheetInfo | null;
+  lastSync: { at: string | null; status: string | null };
+  serviceAccount: string | null; // share sheets with this address to link them
 }
+
+export type SheetPreview = SheetPreviewOut;
+export type SyncResult = SyncOut;
+export type SyncRun = SyncRunOut;
 
 export interface ImportResult {
   applied: boolean;
@@ -479,6 +513,12 @@ export interface LiveSource {
   deleteRow: (name: string, key: string) => Promise<void>;
   importCsv: (name: string, file: File, dryRun: boolean) => Promise<ImportResult>;
   exportCsv: (name: string) => Promise<string>;
+  /** Read and validate the sheet without writing; `columnMap` null = match column names. */
+  testSheet: (name: string, url: string, range: string, columnMap: Record<string, string> | null) => Promise<SheetPreview>;
+  linkSheet: (name: string, url: string, range: string, columnMap: Record<string, string>) => Promise<SyncResult>;
+  syncNow: (name: string) => Promise<SyncResult>;
+  unlinkSheet: (name: string) => Promise<void>;
+  syncLog: (name: string) => Promise<SyncRun[]>;
 }
 
 /** An error about one field of a row (the API's 422 `column`). */
@@ -535,9 +575,10 @@ export function useLiveSource(): LiveSource {
         list: async () => (await call<{ items: LiveDatasetOut[] }>("/admin/live")).items.map(summary),
         dataset: async (name) => {
           try {
-            const [rows, history] = await Promise.all([
+            const [rows, history, sets] = await Promise.all([
               call<{ dataset: LiveDatasetOut; items: LiveRowOut[] }>(`/admin/live/${name}/rows`),
               call<{ items: LiveHistoryOut[] }>(`/admin/live/${name}/history`),
+              call<{ service_account_email: string | null }>("/admin/live"),
             ]);
             const d = rows.dataset;
             const changes: LiveChange[] = history.items.map((h) => ({
@@ -549,6 +590,9 @@ export function useLiveSource(): LiveSource {
             }));
             return {
               stale: d.stale,
+              sheet: d.sheet,
+              lastSync: { at: d.last_synced_at, status: d.last_sync_status },
+              serviceAccount: sets.service_account_email,
               dataset: {
                 name: d.name,
                 title: d.title,
@@ -609,6 +653,23 @@ export function useLiveSource(): LiveSource {
             throw e;
           }
         },
+        testSheet: (name, url, range, columnMap) =>
+          call<SheetPreviewOut>(`/admin/live/${name}/sheet?dry_run=true`, {
+            method: "POST",
+            body: JSON.stringify({ sheet_url: url, sheet_range: range, column_map: columnMap }),
+          }),
+        linkSheet: async (name, url, range, columnMap) =>
+          (
+            await call<{ sync: SyncOut }>(`/admin/live/${name}/sheet`, {
+              method: "POST",
+              body: JSON.stringify({ sheet_url: url, sheet_range: range, column_map: columnMap }),
+            })
+          ).sync,
+        syncNow: (name) => call<SyncOut>(`/admin/live/${name}/sheet/sync`, { method: "POST" }),
+        unlinkSheet: async (name) => {
+          await call(`/admin/live/${name}/sheet`, { method: "DELETE" });
+        },
+        syncLog: async (name) => (await call<{ items: SyncRunOut[] }>(`/admin/live/${name}/sync-log`)).items,
       };
     }
 
@@ -628,11 +689,37 @@ export function useLiveSource(): LiveSource {
         })),
       dataset: async (name) => {
         const d = find(name);
-        return d && { dataset: d, stale: isStale(d, state.now) };
+        if (!d) return null;
+        const linked = d.source === "sheet";
+        return {
+          dataset: d,
+          stale: isStale(d, state.now),
+          // The demo's sheet-linked data set comes from the seed files; the link is illustrative.
+          sheet: linked
+            ? {
+                sheet_url: "https://docs.google.com/spreadsheets/",
+                sheet_range: `${d.title}!A1:F100`,
+                column_map: Object.fromEntries([d.key_field, ...d.fields.map((f) => f.name)].map((c) => [c, c])),
+              }
+            : null,
+          lastSync: { at: linked ? d.updated_at : null, status: linked ? "ok" : null },
+          serviceAccount: null,
+        };
       },
       putRow: async (dataset, row, originalKey) => edits.upsertRow(dataset.name, row, originalKey),
       deleteRow: async (name, key) => edits.deleteRow(name, key),
       importCsv: viewOnly,
+      testSheet: viewOnly,
+      linkSheet: viewOnly,
+      syncNow: viewOnly,
+      unlinkSheet: viewOnly,
+      syncLog: async (name) => {
+        const d = find(name);
+        if (!d || d.source !== "sheet") return [];
+        return [
+          { id: 1, started_at: d.updated_at, finished_at: d.updated_at, status: "ok", added: 0, changed: 0, removed: 0, errors: [] },
+        ];
+      },
       exportCsv: async (name) => {
         const d = find(name);
         if (!d) throw new EditError(`Unknown data set ${name}.`);
@@ -640,4 +727,113 @@ export function useLiveSource(): LiveSource {
       },
     };
   }, [token, signOut, state, edits]);
+}
+
+// --- Settings (#27) -----------------------------------------------------------------------------
+
+export interface SettingsView {
+  bot_enabled: boolean;
+  config: Record<string, number | string>; // read-only, set as environment variables
+}
+
+export interface SettingsSource {
+  live: boolean;
+  get: () => Promise<SettingsView>;
+  setBotEnabled: (enabled: boolean) => Promise<SettingsView>;
+}
+
+/** The documented defaults (docs/answer-pipeline.md, docs/live-data.md), shown in the demo. */
+const DEMO_SETTINGS: SettingsView = {
+  bot_enabled: true,
+  config: {
+    LLM_PROVIDER: "groq",
+    LLM_MODEL: "openai/gpt-oss-120b",
+    EMBEDDING_MODEL: "gemini-embedding-001",
+    MAX_QUESTIONS_PER_SESSION_PER_DAY: 30,
+    MAX_QUESTIONS_PER_IP_PER_DAY: 100,
+    LIVE_DATA_STALE_DAYS: 14,
+    LOG_RETENTION_DAYS: 90,
+    MAX_UPLOAD_MB: 10,
+  },
+};
+
+export function useSettingsSource(): SettingsSource {
+  const { token, signOut } = useAdminSession();
+  return useMemo<SettingsSource>(() => {
+    if (token) {
+      const call = async <T,>(path: string, init?: RequestInit): Promise<T> => {
+        try {
+          return await adminFetch<T>(token, path, init);
+        } catch (e) {
+          if (e instanceof AdminApiError && e.status === 401) signOut();
+          throw e;
+        }
+      };
+      return {
+        live: true,
+        get: () => call<SettingsView>("/admin/settings"),
+        setBotEnabled: (enabled) =>
+          call<SettingsView>("/admin/settings", { method: "PUT", body: JSON.stringify({ bot_enabled: enabled }) }),
+      };
+    }
+    return {
+      live: false,
+      get: async () => DEMO_SETTINGS,
+      setBotEnabled: () => Promise.reject(new EditError("View-only demo: sign in to change settings.")),
+    };
+  }, [token, signOut]);
+}
+
+// --- Reports (#30) ------------------------------------------------------------------------------
+
+export interface ReportsSource {
+  live: boolean;
+  liveReport: (query: LiveQuery) => Promise<LiveReportOut>;
+  /** The report as a Markdown or CSV file; null in the demo (nothing real to export). */
+  exportLive: ((query: LiveQuery, format: "md" | "csv") => Promise<string>) | null;
+  evalRuns: (page: number) => Promise<EvalRunPage>;
+  evalRun: (id: string) => Promise<EvalRunDetail | null>;
+  insights: (days: number) => Promise<InsightsOut>;
+}
+
+export function useReportsSource(): ReportsSource {
+  const { token, signOut } = useAdminSession();
+  const { state } = useAdminStore();
+  return useMemo<ReportsSource>(() => {
+    if (token) {
+      const guard = async <T,>(f: () => Promise<T>): Promise<T> => {
+        try {
+          return await f();
+        } catch (e) {
+          if (e instanceof AdminApiError && e.status === 401) signOut();
+          throw e;
+        }
+      };
+      return {
+        live: true,
+        liveReport: (query) => guard(() => adminFetch<LiveReportOut>(token, `/admin/reports/live?${liveQueryString(query)}`)),
+        exportLive: (query, format) =>
+          guard(() => adminFetchText(token, `/admin/reports/live?${liveQueryString(query)}&format=${format}`)),
+        evalRuns: (page) => guard(() => adminFetch<EvalRunPage>(token, `/admin/reports/eval?page=${page}`)),
+        evalRun: (id) =>
+          guard(async () => {
+            try {
+              return await adminFetch<EvalRunDetail>(token, `/admin/reports/eval/${id}`);
+            } catch (e) {
+              if (e instanceof AdminApiError && (e.status === 404 || e.status === 422)) return null;
+              throw e;
+            }
+          }),
+        insights: (days) => guard(() => adminFetch<InsightsOut>(token, `/admin/insights?days=${days}`)),
+      };
+    }
+    return {
+      live: false,
+      liveReport: async (query) => demoLiveReport(query, state.now, business.timezone),
+      exportLive: null,
+      evalRuns: async () => ({ page: 1, page_size: 20, total: demoEvalRuns.length, items: demoEvalRuns }),
+      evalRun: async (id) => demoEvalDetail(id),
+      insights: async (days) => demoInsights(state.groups, days, state.now, business.timezone),
+    };
+  }, [token, signOut, state.now, state.groups]);
 }
