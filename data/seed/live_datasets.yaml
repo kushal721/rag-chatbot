@@ -46,3 +46,13 @@
     - {name: permit_name, type: text, required: true}
     - {name: fee_npr, type: money, unit: NPR}
     - {name: fee_usd, type: money, unit: USD}
+
+- name: booking_terms
+  title: Booking terms
+  description: >-
+    The deposit that confirms a booking, as a percentage of the trek price. The key is
+    "standard" (the terms for every trek).
+  key_field: key
+  fields:
+    - {name: deposit_percent, type: number, required: true, unit: "%"}
+    - {name: notes, type: text}

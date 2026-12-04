@@ -164,7 +164,7 @@ class ReviewContract:
     async def test_approve(self, repos: Repos, eval_cases: EvalCases) -> None:
         group_id = await group(repos, "How much?", axis_i=7)
         await repos.question_groups.flag_thumbs_down(group_id)
-        await repos.review.mark_docs_missing(group_id, "note")
+        await repos.review.mark_docs_missing(group_id, "note", at=NOW)
 
         verified_id = await repos.review.approve(
             group_id,
@@ -176,6 +176,8 @@ class ReviewContract:
                 approved_by="admin",
             ),
             NewEvalCase("How much?", CASE.live_checks),
+            edited=True,
+            at=NOW,
         )
         assert verified_id is not None
         stored = await repos.verified.get(verified_id)
@@ -197,24 +199,26 @@ class ReviewContract:
         ]
 
         with pytest.raises(AlreadyApprovedError):
-            await repos.review.approve(group_id, answer(), CASE)
-        assert await repos.review.approve(uuid.uuid4(), answer(), CASE) is None
+            await repos.review.approve(group_id, answer(), CASE, edited=False, at=NOW)
+        assert (
+            await repos.review.approve(uuid.uuid4(), answer(), CASE, edited=False, at=NOW) is None
+        )
 
     async def test_out_of_scope(self, repos: Repos) -> None:
         group_id = await group(repos, "K2?")
         await repos.question_groups.flag_thumbs_down(group_id)
-        await repos.review.mark_docs_missing(group_id, "first")
-        assert await repos.review.mark_out_of_scope(group_id, None)
+        await repos.review.mark_docs_missing(group_id, "first", at=NOW)
+        assert await repos.review.mark_out_of_scope(group_id, None, at=NOW)
         g = await repos.question_groups.get(group_id)
         assert g is not None
         assert (g.review_status, g.admin_note, g.flags) == ("out_of_scope", None, ("docs_missing",))
-        assert not await repos.review.mark_out_of_scope(uuid.uuid4(), "x")
+        assert not await repos.review.mark_out_of_scope(uuid.uuid4(), "x", at=NOW)
 
     async def test_docs_missing(self, repos: Repos) -> None:
         group_id = await group(repos, "Drone?", status="no_action")
         await repos.question_groups.flag_thumbs_down(group_id)
-        assert await repos.review.mark_docs_missing(group_id, "Add a drone policy.")
-        assert await repos.review.mark_docs_missing(group_id, "Still missing.")
+        assert await repos.review.mark_docs_missing(group_id, "Add a drone policy.", at=NOW)
+        assert await repos.review.mark_docs_missing(group_id, "Still missing.", at=NOW)
         g = await repos.question_groups.get(group_id)
         assert g is not None
         assert (g.review_status, g.admin_note, g.flags) == (
@@ -222,7 +226,7 @@ class ReviewContract:
             "Still missing.",
             ("docs_missing",),
         )
-        assert not await repos.review.mark_docs_missing(uuid.uuid4(), "x")
+        assert not await repos.review.mark_docs_missing(uuid.uuid4(), "x", at=NOW)
 
     # --- Verified answers management (#23) ---------------------------------------------------
 
@@ -234,6 +238,8 @@ class ReviewContract:
                 f"Q{axis_i}?", "Old.", (), review_by=date(2027, 6, 1), approved_by="admin"
             ),
             CASE,
+            edited=False,
+            at=NOW,
         )
         assert verified_id is not None
         return group_id, verified_id
@@ -302,7 +308,7 @@ class ReviewContract:
 
     async def test_retire_leaves_other_statuses(self, repos: Repos) -> None:
         group_id, v1 = await self._approved(repos)
-        await repos.review.mark_out_of_scope(group_id, None)
+        await repos.review.mark_out_of_scope(group_id, None, at=NOW)
         await repos.verified.retire(v1)
         g = await repos.question_groups.get(group_id)
         assert g is not None and g.review_status == "out_of_scope"
