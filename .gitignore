@@ -23,6 +23,7 @@ build/
 # Node
 node_modules/
 web/dist/
+web/dist-server/
 
 # Evaluation output (keep reports out of git; CI uploads them as artifacts)
 reports/*

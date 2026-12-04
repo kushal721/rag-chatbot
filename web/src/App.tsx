@@ -49,9 +49,9 @@ function Site() {
   );
 }
 
-export function App() {
+export function App({ path }: { path?: string }) {
   return (
-    <RouterProvider>
+    <RouterProvider initialPath={path}>
       <Site />
     </RouterProvider>
   );

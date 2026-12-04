@@ -4,6 +4,7 @@ import { afterEach } from "vitest";
 
 afterEach(() => {
   cleanup();
-  sessionStorage.clear();
-  localStorage.clear();
+  // Absent in `@vitest-environment node` tests (the prerender runs without a browser).
+  globalThis.sessionStorage?.clear();
+  globalThis.localStorage?.clear();
 });

@@ -1,11 +1,11 @@
 import { Mountains } from "../components/Mountains";
 import { Prose } from "../components/Prose";
 import { about } from "../content/about";
-import { business } from "../content/business";
+import { titles } from "./titles";
 import { usePageTitle } from "./usePageTitle";
 
 export function About() {
-  usePageTitle(`About us — ${business.name}`);
+  usePageTitle(titles.about);
   return (
     <article>
       <header className="trek-hero trek-hero--short">

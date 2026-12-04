@@ -6,6 +6,7 @@ import { business, whatsappLink } from "../content/business";
 import { inline } from "../content/markdown";
 import { treks } from "../content/treks";
 import { Link } from "../router";
+import { titles } from "./titles";
 import { usePageTitle } from "./usePageTitle";
 
 // Topics people plan around; each opens the chat with a question the documents answer.
@@ -44,7 +45,7 @@ function plain(text: string): string {
 }
 
 export function Home() {
-  usePageTitle(`${business.name} — guided treks in Nepal`);
+  usePageTitle(titles.home);
   const { ask, open } = useChat();
   const howWeWork = listItems("How we work");
   const guides = listItems("Our guides").slice(0, 2);

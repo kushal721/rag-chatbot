@@ -210,4 +210,8 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 `type:feature` `area:admin` `priority:must` · FR-23
 - [x] Start here at `/admin`; grouped menu with hints; "What it is / What to do here" on every page; To review, Approved answers
 
+### #84 feat: prerender the public site to static HTML
+`type:feature` `area:web` `priority:must` · FR-22
+- [x] Home, about and trek pages prerendered with full text and titles; `app.html` shell for the rest; Vercel `cleanUrls`
+
 Next, each its own issue: website crawler as a knowledge source (sitemap + links, excluded paths, robots.txt, `noindex`, re-crawl), script-tag widget with business settings in admin, FAQ (admin-picked verified answers on a public page and in the widget).
