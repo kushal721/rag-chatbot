@@ -1,6 +1,6 @@
 /**
  * A tiny client-side router (pathname + hash) so the site needs no router dependency.
- * Vercel rewrites every path to index.html (vercel.json).
+ * Public pages are prerendered at build time; Vercel sends every other path to app.html.
  */
 import {
   createContext,
@@ -21,6 +21,11 @@ interface Router {
 
 const RouterContext = createContext<Router>({ path: "/", navigate: () => {} });
 
+/** A prerendered file's URL as its page: `/about.html` → `/about`, `/index.html` → `/`. */
+export function pagePath(pathname: string): string {
+  return pathname.replace(/(\/index)?\.html$/, "") || "/";
+}
+
 function scrollToHash(hash: string): void {
   if (!hash) {
     window.scrollTo?.(0, 0);
@@ -30,11 +35,12 @@ function scrollToHash(hash: string): void {
   target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
 }
 
-export function RouterProvider({ children }: { children: ReactNode }) {
-  const [path, setPath] = useState(() => window.location.pathname);
+/** `initialPath` renders a page without a browser (the build-time prerender, #84). */
+export function RouterProvider({ children, initialPath }: { children: ReactNode; initialPath?: string }) {
+  const [path, setPath] = useState(() => pagePath(initialPath ?? window.location.pathname));
 
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname);
+    const onPop = () => setPath(pagePath(window.location.pathname));
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);

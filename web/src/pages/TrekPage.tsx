@@ -4,10 +4,11 @@ import { Prose } from "../components/Prose";
 import { business, whatsappLink } from "../content/business";
 import { treks, trekQuestions, type Trek } from "../content/treks";
 import { Link } from "../router";
+import { titles } from "./titles";
 import { usePageTitle } from "./usePageTitle";
 
 export function TrekPage({ trek }: { trek: Trek }) {
-  usePageTitle(`${trek.title} — ${business.name}`);
+  usePageTitle(titles.trek(trek));
   const { ask } = useChat();
   const questions = trekQuestions(trek);
   const index = treks.indexOf(trek);

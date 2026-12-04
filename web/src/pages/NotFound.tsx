@@ -1,9 +1,9 @@
-import { business } from "../content/business";
 import { Link } from "../router";
+import { titles } from "./titles";
 import { usePageTitle } from "./usePageTitle";
 
 export function NotFound() {
-  usePageTitle(`Page not found — ${business.name}`);
+  usePageTitle(titles.notFound);
   return (
     <div className="container prose prose--narrow not-found">
       <h1>We couldn't find that page</h1>

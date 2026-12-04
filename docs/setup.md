@@ -63,7 +63,7 @@ cd web && npm install && npm run dev   # site + chat widget on :5173, admin on :
 
 **API → Render:** New Web Service from the repo · Build `pip install -r requirements.txt` · Start `uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'` · Free instance · add all env vars · check `/health`. Free instances sleep after 15 minutes idle; the first request after that is slow. `--proxy-headers` makes the real client IP available for the per-client rate limit. Trusting every forwarder (`'*'`) is safe on Render because the service can only be reached through Render's proxy; don't copy that flag to a host that is reachable directly.
 
-**Web → Vercel:** New project · root `web` · keep *Include files outside the root directory in the Build Step* on (the site reads `data/sample-docs/` and `app/business.json` at build time) · env `VITE_API_URL=https://<service>.onrender.com` · add the Vercel URL to `ALLOWED_ORIGINS`. `web/vercel.json` sends every path to the app. Redeploy after changing a sample document or `business.json`.
+**Web → Vercel:** New project · root `web` · keep *Include files outside the root directory in the Build Step* on (the site reads `data/sample-docs/` and `app/business.json` at build time) · env `VITE_API_URL=https://<service>.onrender.com` · add the Vercel URL to `ALLOWED_ORIGINS`. `npm run build` prerenders every public page to static HTML (`dist/index.html`, `about.html`, `treks/<slug>.html`) so crawlers and link previews read the text without JavaScript; `web/vercel.json` serves them with clean URLs and sends every other path (`/admin`, unknown pages) to the empty shell `app.html`. Redeploy after changing a sample document or `business.json`.
 
 ## 9. GitHub
 
