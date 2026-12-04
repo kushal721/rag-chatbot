@@ -157,6 +157,28 @@ class QuestionGroupsContract:
         group = await repo.get(group_id)
         assert group is not None and group.last_asked == NOW
 
+    async def test_edit_text_embedding_and_topic(self, repo: QuestionGroupsRepo) -> None:
+        group_id = await repo.create("abc price", axis(0), latest(), "needs_review")
+        other = await repo.create("other", axis(2), latest(), "needs_review")
+
+        edited = await repo.edit(
+            group_id, canonical_question="How much is ABC?", embedding=axis(1), topic="prices"
+        )
+        assert edited is not None
+        assert (edited.canonical_question, edited.topic) == ("How much is ABC?", "prices")
+        assert (edited.ask_count, edited.review_status) == (1, "needs_review")
+        [near] = await repo.nearest(axis(1), limit=1)  # found by the new embedding
+        assert near.id == group_id
+
+        kept = await repo.edit(group_id, canonical_question="ABC cost?", embedding=None, topic=None)
+        assert kept is not None and (kept.canonical_question, kept.topic) == ("ABC cost?", None)
+        [near] = await repo.nearest(axis(1), limit=1)
+        assert near.id == group_id
+        untouched = await repo.get(other)
+        assert untouched is not None and untouched.topic is None
+        none = await repo.edit(uuid.uuid4(), canonical_question="x", embedding=None, topic=None)
+        assert none is None
+
     @pytest.mark.parametrize("status", ["no_action", "approved", "out_of_scope"])
     async def test_flag_thumbs_down(self, repo: QuestionGroupsRepo, status: ReviewStatus) -> None:
         group_id = await repo.create("q", axis(0), latest(), status)

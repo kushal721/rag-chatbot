@@ -45,6 +45,7 @@ from app.pipeline.verified import (
 )
 from app.privacy import mask
 from app.repo import Repos
+from app.repo.settings import bot_enabled
 from app.repo.verified import RECHECK_MISSING_LIVE_FIELD, VerifiedAnswersRepo
 
 logger = logging.getLogger(__name__)
@@ -340,6 +341,11 @@ async def answer_question(
 
 async def _steps(run: _Run) -> PipelineResult:
     deps, settings, business, repos = run.deps, run.deps.settings, run.deps.business, run.deps.repos
+
+    # Step 0: the bot switched off in Admin → Settings → the fallback with contact details, no
+    # provider calls. Not embedded, so it joins no group and the review queue stays clean.
+    if not await bot_enabled(repos.settings):
+        return run.finish("fallback", fallback_reply(business), fallback_reason="bot_disabled")
 
     # Step 0: daily limits (validation and masking happened before).
     decision = await check_limits(

@@ -31,7 +31,7 @@ Never invent requirements, thresholds or table columns. Thresholds live in `app/
 - **LLM:** Groq (OpenAI-compatible, JSON output + tool calling) default, Gemini alternative, behind `app/llm.py`
 - **Documents:** PDF (`pypdf`), Markdown, plain text
 - **Google Sheets** (optional live-data source): Sheets API via service account
-- **Frontend** (`web/`): React + Vite + TypeScript, plain CSS, two apps in one: public chat (`/`) and admin (`/admin`)
+- **Frontend** (`web/`): React + Vite + TypeScript, plain CSS, two apps in one: the public business site with a chat widget on every page (`/`, `/treks/…`, `/about`) and admin (`/admin`: a view-only demo with sample data when signed out, editable when signed in; ADR-0010)
 - Quality: **ruff**, **mypy** (strict, `app/`), **pytest**, **pytest-asyncio**, **respx**
 - Hosting: Render (API), Vercel (web), GitHub Actions (CI + scheduled jobs)
 
@@ -47,7 +47,8 @@ app/
   clock.py               # Clock protocol + SystemClock (inject; never datetime.now() in logic)
   api/
     chat.py              # POST /chat, POST /feedback
-    admin.py             # /admin/* routes
+    admin.py             # /admin/* routes (login, review, verified, documents)
+    admin_live.py        # /admin/live/* routes (live data, CSV import/export)
     internal.py          # /internal/* (cron-protected jobs)
   pipeline/
     answer.py            # orchestrates the full answer pipeline (docs/answer-pipeline.md)
@@ -59,16 +60,22 @@ app/
     fallback.py          # fallback + clarification messages, suggestions
     logging.py           # question_log + question_groups upsert
     limits.py            # daily question limits per session / client
+    review.py            # review actions: approve (template prep + validation), eval case
   ingest/
     parse.py             # PDF/MD/TXT -> text with page numbers
     chunk.py             # heading-aware chunking (keeps tables/lists together)
     index.py             # embed + store chunks, versioning
+    folder.py            # documents in a folder (ingest script, evaluation --prepare)
   livedata/
     service.py           # read/write live_facts, history, staleness
     sheets.py            # Google Sheet sync (one-way, validated)
     tools.py             # LLM tool definitions for live data
+    seed.py              # live data seed folders (seed script, evaluation --prepare)
   reports/
-    eval_runner.py       # offline accuracy evaluation
+    eval_cases.py        # evaluation seed files: loading and cross-checks
+    eval_prepare.py      # evaluation --prepare: migrate, empty, reseed the test database
+    eval_runner.py       # offline accuracy evaluation (CLI)
+    grading.py           # grading table, metrics, Markdown report (pure)
     live_report.py       # period / per-N-questions reports
     insights.py          # top topics, unmet demand, trends
   repo/                  # all SQL, one module per area
@@ -84,7 +91,7 @@ data/
   seed/                  # live_facts seed CSVs, eval cases
 tests/
   unit/  integration/  fakes.py
-web/                     # React chat + admin
+web/                     # React site + chat widget, admin (web/src/admin/)
 docs/
 ```
 

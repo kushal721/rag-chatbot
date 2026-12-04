@@ -9,7 +9,7 @@ active verified answers linked to any older version are flagged `needs_recheck` 
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Protocol
 
 from pgvector import Vector
@@ -18,6 +18,7 @@ from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
 RECHECK_DOCUMENT_UPDATED = "document_updated"
+RECHECK_DOCUMENT_RETIRED = "document_retired"
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,15 @@ class DocumentRecord:
 
 
 @dataclass(frozen=True)
+class DocumentSummary:
+    """A row of the admin documents list: the newest version of one slug."""
+
+    document: DocumentRecord
+    uploaded_at: datetime
+    chunks: int
+
+
+@dataclass(frozen=True)
 class StoredVersion:
     document: DocumentRecord
     superseded_id: uuid.UUID | None  # the version this one replaced, if any
@@ -73,6 +83,19 @@ class DocumentsRepo(Protocol):
         ...
 
     async def count_chunks(self, document_id: uuid.UUID) -> int: ...
+
+    async def get(self, document_id: uuid.UUID) -> DocumentRecord | None: ...
+
+    async def list_documents(self) -> list[DocumentSummary]:
+        """The newest version of every slug (active or retired), by title."""
+        ...
+
+    async def retire(self, document_id: uuid.UUID) -> tuple[DocumentRecord, int] | None:
+        """Retire an active version in one transaction: status `retired`, its chunks deleted
+        (search can't find it), linked active verified answers flagged `needs_recheck` with
+        reason `document_retired`. The record and how many answers were flagged; None if the
+        document isn't active."""
+        ...
 
 
 def _record(row: dict[str, Any]) -> DocumentRecord:
@@ -189,6 +212,61 @@ class PgDocumentsRepo:
             superseded_id=None if old is None else old["id"],
             rechecked=max(rechecked, 0),
         )
+
+    async def get(self, document_id: uuid.UUID) -> DocumentRecord | None:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                select id, slug, title, filename, version, status, effective_date, valid_until,
+                  content_hash
+                from documents where id = %s
+                """,
+                (document_id,),
+            )
+            row = await cur.fetchone()
+        return None if row is None else _record(row)
+
+    async def list_documents(self) -> list[DocumentSummary]:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                select d.*, (select count(*) from chunks c where c.document_id = d.id) as chunks
+                from (
+                  select distinct on (slug) id, slug, title, filename, version, status,
+                    effective_date, valid_until, content_hash, uploaded_at
+                  from documents
+                  order by slug, version desc
+                ) d
+                order by d.title, d.slug
+                """
+            )
+            rows = await cur.fetchall()
+        return [DocumentSummary(_record(r), r["uploaded_at"], int(r["chunks"])) for r in rows]
+
+    async def retire(self, document_id: uuid.UUID) -> tuple[DocumentRecord, int] | None:
+        async with self._pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                """
+                update documents set status = 'retired'
+                where id = %s and status = 'active'
+                returning id, slug, title, filename, version, status, effective_date,
+                  valid_until, content_hash
+                """,
+                (document_id,),
+            )
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            await conn.execute("delete from chunks where document_id = %s", (document_id,))
+            cur = await conn.execute(
+                """
+                update verified_answers set needs_recheck = true, recheck_reason = %s
+                where status = 'active' and %s = any(related_document_ids)
+                """,
+                (RECHECK_DOCUMENT_RETIRED, document_id),
+            )
+            flagged = max(cur.rowcount, 0)
+        return _record(row), flagged
 
     async def count_chunks(self, document_id: uuid.UUID) -> int:
         async with self._pool.connection() as conn:

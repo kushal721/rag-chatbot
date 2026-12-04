@@ -12,107 +12,22 @@ the CSV are left alone, so running it again is safe.
 
 import argparse
 import asyncio
-import csv
-import io
 import sys
-from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
-
-import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run as a plain script
 
 from app.config import Settings
-from app.livedata.service import RowError, parse_row
+from app.livedata.seed import DEFINITIONS, SeedSet, apply_seed, load_seed, parse_csv
 from app.repo.db import create_pool
-from app.repo.live_data import (
-    DatasetDef,
-    DatasetExistsError,
-    FieldDef,
-    LiveDataRepo,
-    PgLiveDataRepo,
-    Scalar,
-)
+from app.repo.live_data import LiveDataRepo, PgLiveDataRepo
 
-DEFINITIONS = "live_datasets.yaml"
-CHANGED_BY = "seed"
-
-
-@dataclass(frozen=True)
-class SeedSet:
-    definition: DatasetDef
-    rows: list[tuple[str, dict[str, Scalar]]]
-
-
-def _definition(data: Mapping[str, Any]) -> DatasetDef:
-    return DatasetDef(
-        name=data["name"],
-        title=data["title"],
-        description=data.get("description"),
-        key_field=data["key_field"],
-        fields=tuple(FieldDef.from_json(f) for f in data["fields"]),
-    )
-
-
-def parse_csv(
-    definition: DatasetDef, text: str, filename: str
-) -> list[tuple[str, dict[str, Scalar]]]:
-    """Validated rows of one CSV. Raises ValueError naming the file, line and problem."""
-    rows: list[tuple[str, dict[str, Scalar]]] = []
-    seen: set[str] = set()
-    reader = csv.DictReader(io.StringIO(text))
-    for record in reader:
-        line = f"{filename} line {reader.line_num}"
-        if None in record:
-            raise ValueError(f"{line}: more values than columns")
-        try:
-            key, values = parse_row(definition, record)
-        except RowError as exc:
-            raise ValueError(f"{line}: {exc}") from None
-        if key in seen:
-            raise ValueError(f"{line}: duplicate key {key!r}")
-        seen.add(key)
-        rows.append((key, values))
-    return rows
-
-
-def load_seed(folder: Path) -> list[SeedSet]:
-    """Read and validate the whole seed folder. Raises ValueError."""
-    path = folder / DEFINITIONS
-    if not path.is_file():
-        raise ValueError(f"{path} not found")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(data, list):
-        raise ValueError(f"{path}: expected a list of data sets")
-    sets: list[SeedSet] = []
-    for entry in data:
-        try:
-            definition = _definition(entry)
-        except (KeyError, TypeError, ValueError) as exc:
-            raise ValueError(f"{path}: bad data set definition: {exc}") from None
-        csv_path = folder / f"{definition.name}.csv"
-        if not csv_path.is_file():
-            raise ValueError(f"{csv_path} not found")
-        rows = parse_csv(definition, csv_path.read_text(encoding="utf-8-sig"), csv_path.name)
-        sets.append(SeedSet(definition, rows))
-    return sets
+__all__ = ["SeedSet", "load_seed", "parse_csv", "run", "seed"]
 
 
 async def seed(sets: list[SeedSet], repo: LiveDataRepo) -> None:
-    for item in sets:
-        name = item.definition.name
-        try:
-            await repo.create_dataset(item.definition)
-            status = "created"
-        except DatasetExistsError:
-            status = "exists "
-        counts = {"added": 0, "changed": 0, "unchanged": 0}
-        for key, values in item.rows:
-            counts[await repo.upsert_fact(name, key, values, CHANGED_BY)] += 1
-        summary = ", ".join(f"{n} {k}" for k, n in counts.items())
-        print(f"{status}  {name}: {summary}")
+    for line in await apply_seed(sets, repo):
+        print(line)
     print(f"Done: {len(sets)} data set(s).")
 
 

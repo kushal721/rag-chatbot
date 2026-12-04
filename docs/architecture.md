@@ -6,9 +6,9 @@ One FastAPI backend, one Postgres database (with pgvector and full-text search),
 
 ```
 ┌──────────── web/ (Vercel) ─────────────┐        ┌──────────────────── API (Render, FastAPI) ─────────────────────┐
-│  Chat  (/)        Admin (/admin)       │        │ api/chat.py ──► pipeline/answer.py                              │
-│  sources panel    review queue         │ ─────► │                   ├─ verified.py   (match + placeholders)       │
-│  👍/👎            verified answers      │        │                   ├─ retrieval.py  (vector + full-text, RRF)    │
+│  Site + chat      Admin (/admin)       │        │ api/chat.py ──► pipeline/answer.py                              │
+│  widget (/…)      review queue         │ ─────► │                   ├─ verified.py   (match + placeholders)       │
+│  sources, 👍/👎    verified answers      │        │                   ├─ retrieval.py  (vector + full-text, RRF)    │
 │  privacy notice   documents            │        │                   ├─ generate.py ──► llm.py ──► Groq / Gemini   │
 │                   live data / sheets   │        │                   │        └─ livedata/tools.py                 │
 │                   reports, insights    │        │                   ├─ safety.py     (SC-1..SC-3)                 │
@@ -140,11 +140,16 @@ eval_results (id bigserial pk, run_id uuid references eval_runs, case_id uuid re
   ('correct','safe_fallback','wrong')), answer text, notes text)
 
 settings (key text pk, value jsonb)     -- e.g. bot_enabled
+
+review_actions (id bigserial pk, group_id uuid references question_groups on delete set null,
+  action text check (action in ('approved','out_of_scope','docs_missing')),
+  edited boolean,                       -- approvals only: the admin changed the draft
+  created_at timestamptz)               -- append-only, written with the decision (002)
 ```
 
 Integrity rules beyond the columns: at most one `active` document per `slug` (partial unique index); a verified answer can be superseded by at most one newer version (`supersedes_id` unique); deleting a `question_log` row (retention) clears `question_groups.latest_log_id` and keeps the group. Applied migrations are tracked in `schema_migrations (filename, checksum, applied_at)`.
 
-Useful indexes: `question_groups (review_status, ask_count desc)`, `question_log (created_at)`, `question_log (session_id, created_at)`, `question_log (client_hash, created_at)`, HNSW on `question_groups.embedding` and `verified_answers.embedding`, `verified_answers (status)`.
+Useful indexes: `question_groups (review_status, ask_count desc)`, `question_log (created_at)`, `question_log (session_id, created_at)`, `question_log (client_hash, created_at)`, HNSW on `question_groups.embedding` and `verified_answers.embedding`, `verified_answers (status)`, `review_actions (created_at)`.
 
 ## 4. Request flows
 
