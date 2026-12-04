@@ -182,7 +182,7 @@ Labels: `type:feature|bug|task|docs` · `area:pipeline|ingest|livedata|admin|web
 
 ### #32 feat: retention cleanup and re-check flags
 `type:feature` `area:admin` `priority:must` · NFR-4
-- [ ] `POST /internal/cleanup`: delete old logs (groups keep counts), flag verified answers past `review_by`; daily in `scheduled.yml`
+- [x] `POST /internal/cleanup`: delete old logs (groups keep counts), flag verified answers past `review_by`; daily in `scheduled.yml`
 - [ ] Release v0.5.0
 
 ## v1.0 Portfolio

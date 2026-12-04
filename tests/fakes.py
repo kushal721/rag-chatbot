@@ -20,6 +20,7 @@ from app.embeddings import EmbeddingTask
 from app.livedata.sheets import Cell, SheetReadError
 from app.llm import LLMError, LLMResponse, Message, Tool
 from app.repo import Repos
+from app.repo.cleanup import REVIEW_DATE_PASSED
 from app.repo.documents import (
     RECHECK_DOCUMENT_RETIRED,
     RECHECK_DOCUMENT_UPDATED,
@@ -1115,6 +1116,45 @@ class FakeReportsRepo:
         return FreshnessCounts(stale, recheck)
 
 
+class FakeCleanupRepo:
+    """Cleanup over the fake log, groups and verified answers (FakeRepo links them)."""
+
+    def __init__(
+        self,
+        log: FakeQuestionLogRepo,
+        groups: FakeQuestionGroupsRepo,
+        verified: FakeVerifiedAnswersRepo,
+    ) -> None:
+        self.log, self.groups, self.verified = log, groups, verified
+
+    async def delete_logs_before(self, cutoff: datetime) -> int:
+        old = [i for i, e in self.log.entries.items() if e.created_at < cutoff]
+        for log_id in old:
+            del self.log.entries[log_id]
+            self.log.group_ids.pop(log_id, None)
+            self.log.feedback.pop(log_id, None)
+        self.log.rows = [r for r in self.log.rows if r.created_at >= cutoff]
+        for g in list(self.groups.groups.values()):
+            if g.latest_log_id in old:
+                self.groups.groups[g.id] = dataclasses.replace(g, latest_log_id=None)
+        return len(old)
+
+    async def flag_review_passed(self, today: date) -> int:
+        due = [
+            a
+            for a in self.verified.answers.values()
+            if a.status == "active"
+            and not a.needs_recheck
+            and a.review_by is not None
+            and a.review_by < today
+        ]
+        for a in due:
+            self.verified.answers[a.id] = dataclasses.replace(
+                a, needs_recheck=True, recheck_reason=REVIEW_DATE_PASSED
+            )
+        return len(due)
+
+
 class FakeEvalCasesRepo:
     """Manual evaluation cases by slug, with their `active` flag and row id."""
 
@@ -1273,6 +1313,7 @@ class FakeRepo(Repos):
     eval_cases: FakeEvalCasesRepo = field(default_factory=FakeEvalCasesRepo)
     eval_runs: FakeEvalRunsRepo = field(init=False)
     reports: FakeReportsRepo = field(init=False)
+    cleanup: FakeCleanupRepo = field(init=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "eval_runs", FakeEvalRunsRepo(self.eval_cases))
@@ -1280,6 +1321,9 @@ class FakeRepo(Repos):
             self,
             "reports",
             FakeReportsRepo(self.question_log, self.question_groups, self.review, self.verified),
+        )
+        object.__setattr__(
+            self, "cleanup", FakeCleanupRepo(self.question_log, self.question_groups, self.verified)
         )
         object.__setattr__(self, "retrieval", FakeRetrievalRepo(self.documents))
         if self.question_groups.verified is None:

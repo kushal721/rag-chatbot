@@ -181,7 +181,7 @@ Details (`pipeline/logging.py`, pure rules; the repos only read and write):
 The admin review queue (`/admin/review`) shows:
 1. **Unanswered:** `question_groups` where `latest_confidence < 100` and `review_status = 'needs_review'`, ordered by `ask_count DESC, last_asked DESC`. Each item shows the latest draft answer, its sources, check results and the LLM's reason.
 2. **Thumbs down:** groups flagged `thumbs_down`, newest first. Any review action clears the flag.
-3. **Verified answers to re-check:** active ones with `needs_recheck = true` (document updated, missing live field) or a `review_by` date before today (business time zone).
+3. **Verified answers to re-check:** active ones with `needs_recheck = true` (document updated, missing live field, or `review_date_passed` set by the daily cleanup) or a `review_by` date before today (business time zone).
 
 Review actions (FR-11):
 | Action | Effect |

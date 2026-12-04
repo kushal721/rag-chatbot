@@ -11,6 +11,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
+from app.repo.cleanup import CleanupRepo, PgCleanupRepo
 from app.repo.documents import DocumentsRepo, PgDocumentsRepo
 from app.repo.eval_cases import EvalCasesRepo, PgEvalCasesRepo
 from app.repo.eval_runs import EvalRunsRepo, PgEvalRunsRepo
@@ -37,6 +38,7 @@ class Repos:
     eval_cases: EvalCasesRepo
     eval_runs: EvalRunsRepo
     reports: ReportsRepo
+    cleanup: CleanupRepo
 
 
 def postgres_repos(pool: AsyncConnectionPool[AsyncConnection[DictRow]]) -> Repos:
@@ -52,4 +54,5 @@ def postgres_repos(pool: AsyncConnectionPool[AsyncConnection[DictRow]]) -> Repos
         eval_cases=PgEvalCasesRepo(pool),
         eval_runs=PgEvalRunsRepo(pool),
         reports=PgReportsRepo(pool),
+        cleanup=PgCleanupRepo(pool),
     )
