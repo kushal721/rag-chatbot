@@ -94,12 +94,24 @@ class QuestionGroupsRepo(Protocol):
 
     async def get(self, group_id: uuid.UUID) -> QuestionGroup | None: ...
 
+    async def edit(
+        self,
+        group_id: uuid.UUID,
+        *,
+        canonical_question: str,
+        embedding: Sequence[float] | None,
+        topic: str | None,
+    ) -> QuestionGroup | None:
+        """Set the canonical question (with its new embedding; None keeps the embedding) and
+        the topic (None clears it). The group after the edit, or None if it doesn't exist."""
+        ...
+
     async def flag_thumbs_down(self, group_id: uuid.UUID) -> None:
         """SC-4: status `needs_review` and flag `thumbs_down`, whatever the status was."""
         ...
 
 
-def _group(row: Mapping[str, Any]) -> QuestionGroup:
+def group_from_row(row: Mapping[str, Any]) -> QuestionGroup:
     return QuestionGroup(
         id=row["id"],
         canonical_question=row["canonical_question"],
@@ -246,7 +258,38 @@ class PgQuestionGroupsRepo:
                 (group_id,),
             )
             row = await cur.fetchone()
-        return None if row is None else _group(row)
+        return None if row is None else group_from_row(row)
+
+    async def edit(
+        self,
+        group_id: uuid.UUID,
+        *,
+        canonical_question: str,
+        embedding: Sequence[float] | None,
+        topic: str | None,
+    ) -> QuestionGroup | None:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                update question_groups set
+                  canonical_question = %(question)s,
+                  embedding = coalesce(%(embedding)s, embedding),
+                  topic = %(topic)s
+                where id = %(id)s
+                returning id, canonical_question, ask_count, first_asked, last_asked,
+                  latest_log_id, latest_answer, latest_confidence, latest_outcome,
+                  latest_answer_stale, review_status, flags, admin_note, verified_answer_id,
+                  topic
+                """,
+                {
+                    "id": group_id,
+                    "question": canonical_question,
+                    "embedding": None if embedding is None else Vector(list(embedding)),
+                    "topic": topic,
+                },
+            )
+            row = await cur.fetchone()
+        return None if row is None else group_from_row(row)
 
     async def flag_thumbs_down(self, group_id: uuid.UUID) -> None:
         async with self._pool.connection() as conn:
