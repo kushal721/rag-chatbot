@@ -45,41 +45,46 @@ Starter questions for the chat UI: the most-asked approved groups first, then `s
 
 ## Admin — `Authorization: Bearer <admin token>`
 
+Review actions clear the group's `thumbs_down` flag (a reviewer has looked at it); approving also clears `docs_missing`. Admin routes that need the database answer `503` without one.
+
 Every admin route except login answers `401` with `WWW-Authenticate: Bearer` when the token is missing, invalid or expired, and `503` when admin isn't configured. The token is HMAC-signed with `ADMIN_TOKEN_SECRET` (rotate it to sign everyone out). Failed logins are counted per client in memory (one instance; a restart clears them) and logged with the client hash only, never the IP or the password tried.
 
 | Method & path | Purpose |
 |---|---|
 | `POST /admin/login` `{password}` | → `{token}` (signed, `ADMIN_TOKEN_HOURS` validity); `401` wrong password; `429` + `Retry-After` (seconds) after `ADMIN_LOGIN_MAX_ATTEMPTS` failures in `ADMIN_LOGIN_WINDOW_MINUTES`, even with the right password; `503` when `ADMIN_PASSWORD` / `ADMIN_TOKEN_SECRET` aren't set |
-| `GET /admin/review?list=unanswered\|thumbs_down\|recheck&page=1` | Review queue (unanswered sorted by `ask_count` desc) |
-| `GET /admin/groups/{id}` | Group detail: canonical question, ask count, latest answer + confidence + checks + reason + sources, recent questions in the group |
-| `POST /admin/groups/{id}/approve` `{answer_template?, review_by?}` | Approve draft (or edited text) → verified answer v1 + eval case. Live values in a draft are converted to placeholders automatically; any literal price/fee/date/seat/discount left → `422` (see below) |
-| `POST /admin/groups/{id}/out-of-scope` `{note?}` | Mark out of scope |
-| `POST /admin/groups/{id}/docs-missing` `{note}` | Mark docs missing info |
-| `PATCH /admin/groups/{id}` `{canonical_question?, topic?}` | Edit canonical text / topic |
-| `GET /admin/verified?status=active` | Verified answers list |
-| `GET /admin/verified/{id}/history` | All versions |
-| `PUT /admin/verified/{id}` `{answer_template, question?, review_by?}` | New version (old → superseded); same template validation → `422` |
-| `POST /admin/verified/{id}/retire` | Retire |
-| `POST /admin/verified/{id}/rechecked` | Clear `needs_recheck` |
-| `GET /admin/documents` | Documents with version, dates, chunk count |
-| `POST /admin/documents` (multipart: `file`, `slug`, `title`, `effective_date`, `valid_until?`) | Upload new document or new version; max `MAX_UPLOAD_MB`, PDF/MD/TXT |
-| `POST /admin/documents/{id}/retire` | Retire (chunks excluded) |
-| `GET /admin/live` | Data sets with source, row count, updated/synced time, stale flag |
-| `POST /admin/live` `{name, title, description, key_field, fields}` | Create data set |
-| `GET /admin/live/{dataset}/rows` | Rows |
-| `PUT /admin/live/{dataset}/rows/{key}` `{values}` | Upsert row (manual mode only; `409` if linked to sheet) |
-| `DELETE /admin/live/{dataset}/rows/{key}` | Delete row (manual mode only) |
-| `GET /admin/live/{dataset}/history` | Change history |
-| `POST /admin/live/{dataset}/import` (CSV) `?dry_run=true` | Validate + preview / apply |
-| `GET /admin/live/{dataset}/export` | CSV |
-| `POST /admin/live/{dataset}/sheet` `{sheet_url, range, column_map}` | Link sheet (runs a test sync first) |
-| `POST /admin/live/{dataset}/sheet/sync` | Sync now |
-| `DELETE /admin/live/{dataset}/sheet` | Unlink (data kept) |
-| `GET /admin/live/{dataset}/sync-log` | Sync runs |
-| `GET /admin/reports/live?from=2027-01-01&to=2027-01-31` or `?last_n=500` | Live report JSON (`&format=md\|csv` to export) |
-| `GET /admin/reports/eval` · `GET /admin/reports/eval/{run_id}` | Evaluation runs |
-| `GET /admin/insights?days=30` | Top questions, unmet demand, topics, trends, busiest hours |
-| `GET/PUT /admin/settings` `{bot_enabled}` | Settings |
+| `GET /admin/review?list=unanswered\|thumbs_down\|recheck&page=1` | Review queue, 20 per page: `{list, page, page_size, total, items}`. Unanswered: `ask_count` desc, then `last_asked` desc; thumbs down: newest first; recheck: active verified answers with `needs_recheck` or `review_by` passed (`{verified_answer_id, question, version, group_id, reason, review_by}`) |
+| `GET /admin/groups/{id}` | Group detail: canonical question, ask count, status, flags, note, `latest` (answer = draft or shown, `llm_confidence`, final `confidence`, `reason`, `checks`, logged `sources`, `live_facts_used`, `fallback_reason`, `model`, `stale`), the 20 most recent questions in the group (masked); `404` unknown |
+| `POST /admin/groups/{id}/approve` `{answer_template?, review_by?}` | Approve the draft (citation markers removed) or the edited text → `{verified_answer_id, version: 1, answer_template, converted: [{literal, placeholder}]}`; verified answer v1 (embedding of the canonical question), group `approved`, eval case (`verified`, `answer`, a live check per placeholder). Live values in an unedited draft are converted to placeholders automatically; any literal price/fee/date/seat/discount left, or a placeholder that doesn't resolve → `422` (see below). No draft and no text → `422`; already has an active verified answer → `409` |
+| `POST /admin/groups/{id}/out-of-scope` `{note?}` | Mark out of scope → the group detail |
+| `POST /admin/groups/{id}/docs-missing` `{note}` | Mark docs missing info: stays `needs_review`, flag `docs_missing`, note (required) → the group detail |
+| `PATCH /admin/groups/{id}` `{canonical_question?, topic?}` | Edit canonical text / topic → the group (as `GET`). Fields left out are kept. The question is masked and re-embedded so new questions group by it (`503` without embeddings or when embedding fails; empty → `422`, max 500 chars). The topic is trimmed and lower-cased; empty or null clears it (max 40 chars). `404` if unknown |
+| `GET /admin/verified?status=active\|superseded\|retired\|all&page=1` | Verified answer versions, 20 per page, needing re-check first, then newest: `{status, page, page_size, total, items}`; each item `{id, question, answer_template, version, status, group_id, review_by, needs_recheck, recheck_reason, approved_by, approved_at}` |
+| `GET /admin/verified/{id}/history` | `{current, versions, preview}`: every version of the chain `id` belongs to (oldest first), the newest one, and `preview` = `{text, unresolved}`, the newest template filled from current live data as a visitor sees it; `404` unknown |
+| `PUT /admin/verified/{id}` `{answer_template, question?, review_by?}` | New version of the active answer (old → `superseded`, never changed) → the history of the new version (new `id`). The template is validated like approval but without automatic conversion → `422` (below). Omitted `review_by` keeps the date, `null` clears it. A changed question is re-embedded (`503` without embeddings); an unchanged one keeps its embedding. The group and the eval case (question, live checks) move to the new version; the re-check flag starts clear. `409` if `id` isn't the active version |
+| `POST /admin/verified/{id}/retire` | Retire the active version → history. Its group goes back to `needs_review` if it was `approved`; its eval case is deactivated. `409` if not active |
+| `POST /admin/verified/{id}/rechecked` `{review_by?}` | Clear `needs_recheck` on the active version (no new version) → history. Omitted `review_by` keeps a future date and drops a passed one; a given value (or `null`) is set. `422 {"error": "unresolved_placeholders", "items": [...]}` if a placeholder can't be filled (edit the answer instead); `409` if not active |
+| `GET /admin/documents` | `{items}`: the newest version of every slug (active or retired), by title: `id`, `slug`, `title`, `filename`, `version`, `status`, `effective_date`, `valid_until`, `expired` (past `valid_until`: kept, not searched), `uploaded_at`, `chunks` |
+| `POST /admin/documents` (multipart: `file`, `slug?`, `title?`, `effective_date?`, `valid_until?`) | Upload a new document or a new version of a slug (ingestion: parse → chunk → embed → store). PDF/MD/TXT, max `MAX_UPLOAD_MB`. Form fields win over Markdown front matter; with all fields blank the front matter is used, and without it `slug`, `title`, `effective_date` are required. Returns `{outcome: created\|updated\|unchanged, version, chunks, rechecked, document}`; identical content → `unchanged`, nothing re-indexed; a new version flags linked verified answers (`document_updated`). `422` bad file or fields, `503` embeddings unavailable (nothing stored) |
+| `POST /admin/documents/{id}/retire` | Retire an active version: status `retired`, chunks deleted (no longer searched), linked active verified answers flagged `needs_recheck` (`document_retired`). Returns `{rechecked, document}`; `404` unknown, `409` not active. Uploading the slug again starts a new version |
+| `GET /admin/live` | `{items}` by name: `name`, `title`, `description`, `key_field`, `fields` (`name`, `type`, `required`, `unit`), `source`, `rows`, `updated_at` (last row change), `data_as_of` (or last successful sync), `stale` (older than `LIVE_DATA_STALE_DAYS`), `last_synced_at`, `last_sync_status` |
+| `POST /admin/live` `{name, title, description?, key_field?, fields}` | Create a manual data set → `201` with the data set. Names and field names are lowercase identifiers; field types `text`, `int`, `number`, `money`, `date`. Invalid → `422`; name taken → `409` |
+| `GET /admin/live/{dataset}/rows` | `{dataset, items}`: rows by key with `values`, `updated_at`, `updated_by` |
+| `PUT /admin/live/{dataset}/rows/{key}` `{values}` | Add or replace the row (values as text or numbers, parsed by field type as in `live-data.md` §2; blank optional fields left out) → `{change: added\|changed\|unchanged, row}`. Invalid → `422 {detail, column}`; `409` if linked to a sheet |
+| `DELETE /admin/live/{dataset}/rows/{key}` | Delete the row → `204`; `404` no such row; `409` if linked to a sheet |
+| `GET /admin/live/{dataset}/history?limit=100` | `{items}` newest first: `key`, `old_values` (null = added), `new_values` (null = deleted), `changed_by`, `changed_at` |
+| `POST /admin/live/{dataset}/import?dry_run=true` (multipart `file`, CSV UTF-8) | Validates the whole file (first row = column names: the key field and fields, any order) → `{dry_run, applied, counts: {added, changed, unchanged}, rows: [{line, key, change, values}], problems: [{line, column, message}]}`. Without `dry_run` it applies only when there are no problems (otherwise `422` with the same body, nothing written); rows not in the file are kept. `changed_by = 'csv_import'`. `409` if linked to a sheet |
+| `GET /admin/live/{dataset}/export` | `text/csv` attachment in the columns import expects (an export imports unchanged) |
+| `POST /admin/live/{dataset}/sheet?dry_run=true` `{sheet_url, sheet_range, column_map?}` | Test sync, nothing written → `{header, column_map, counts: {added, changed, unchanged, removed}, problems: [{row, column, message}], error}`. `column_map` is sheet column → data set column; omitted, sheet columns named like the data set's are used. `error` (with zero counts) when the sheet was read but the map doesn't cover the key and required fields or names a missing column. Bad link or range, or a sheet that can't be read → `422` |
+| `POST /admin/live/{dataset}/sheet` (same body) | Link and run the first sync → `{dataset, sync}`; refused with `422` for anything the test sync would refuse or flag in `error`. `GET /admin/live` lists `service_account_email`, the address to share sheets with |
+| `POST /admin/live/{dataset}/sheet/sync` | Sync now → `{status: ok\|partial\|failed, added, changed, unchanged, removed, problems}`; `409` if not linked |
+| `DELETE /admin/live/{dataset}/sheet` | Unlink → the data set, `source = manual`, rows kept and editable; `409` if not linked |
+| `GET /admin/live/{dataset}/sync-log?limit=20` | `{items}` newest first: `id`, `started_at`, `finished_at`, `status` (null while running), `added`, `changed`, `removed`, `errors` (`{row, column, message}`; `row` null for a failed read) |
+| `GET /admin/reports/live?from=2027-01-01&to=2027-01-31` or `?last_n=500` | Live report (`accuracy-reports.md` §2). `from`/`to` are whole days in the business time zone, both or neither (default: the last 30 days), at most 366 days; `last_n` 1–10,000, not with `from`/`to`; otherwise `422`. JSON `{generated_at, timezone, period, volume, outcomes, confidence, feedback, review, top_asked, top_unanswered, freshness, latency}`; rates are fractions (null when there is nothing to divide by). `&format=md\|csv` returns a `text/markdown` or `text/csv` attachment (CSV rows: `section,metric,value`) |
+| `GET /admin/reports/eval?page=1` | Evaluation runs published from the test database (`eval_runner --publish`), newest first, 20 per page → `{page, page_size, total, items}`; each item: `id`, `started_at`, `finished_at`, `model`, `embedding_model`, `git_sha` and the headline totals (`cases`, `correct`, `safe_fallback`, `wrong`, their rates, `answer_rate`, `calibration_final`, `calibration_llm`, `checks_saved`; null while unfinished) |
+| `GET /admin/reports/eval/{run_id}` | `{run, settings, totals, previous, changes, results}`: the summary, the thresholds/models/clock used, every total incl. `by_category`, the previous run's summary and `changes` vs it (`{key, label, current, previous, delta}`, rates in percentage points), and one result per case (`case`, `question`, `category`, `expected_outcome`, `outcome`, `verdict`, both confidences, `answer`, `notes`), wrong first; `404` if unknown |
+| `GET /admin/insights?days=30` | `days` 1–365 (default 30) → `{generated_at, timezone, days, start, end, log_retention_days, top_all_time, top_recent, unmet_demand, topics, weeks, busiest_hours}` (`accuracy-reports.md` §3): top questions with `recent`, `previous` and `trend` (`new\|up\|down\|same`), unmet demand (`kind` `out_of_scope\|docs_missing`, `note`), questions per topic (`topic` null = none), weeks from Monday with `fallback_rate` and questions per topic, 24 hourly counts |
+| `GET /admin/settings` | `{bot_enabled, config}`: `bot_enabled` (unset = on); `config` read-only server settings (LLM provider and model, embedding model, daily question limits, `LIVE_DATA_STALE_DAYS`, `LOG_RETENTION_DAYS`, `MAX_UPLOAD_MB`; never secrets) |
+| `PUT /admin/settings` `{bot_enabled}` | Switch the bot off or on → the settings. Off, `POST /chat` answers every question with the fallback and contact line (`docs/answer-pipeline.md` §3, `bot_disabled`) |
 
 Template validation error (`answer-pipeline.md` §6):
 
@@ -87,14 +92,15 @@ Template validation error (`answer-pipeline.md` §6):
 // 422
 { "error": "literal_live_values",
   "items": [ { "text": "USD 950", "start": 34, "end": 41, "kind": "money",
-               "suggestion": "{trek_prices.price_usd:abc|usd}" } ] }
+               "suggestion": "{trek_prices.price_usd:abc|usd}",
+               "message": "money written out; live values must be placeholders" } ] }
 ```
 
 ## Internal — `Authorization: Bearer <CRON_SECRET>`
 
 | Path | Called by | Does |
 |---|---|---|
-| `POST /internal/sync-sheets` | `scheduled.yml` every 15 min | Sync all sheet-linked data sets → `{datasets, ok, partial, failed}` |
-| `POST /internal/cleanup` | `scheduled.yml` daily | Delete `question_log` rows older than `LOG_RETENTION_DAYS` (groups keep counts and canonical text); flag verified answers past `review_by` |
+| `POST /internal/sync-sheets` | `scheduled.yml` every 15 min | Sync all sheet-linked data sets → `{datasets: [{name, status, added, changed, removed, skipped}], ok, partial, failed}`; one data set failing doesn't stop the others. `Authorization: Bearer CRON_SECRET` (`401` otherwise; `503` when CRON_SECRET isn't set) |
+| `POST /internal/cleanup` | `scheduled.yml` daily | Delete `question_log` rows older than `LOG_RETENTION_DAYS` (groups keep counts and canonical text; their latest answer link is cleared); flag active verified answers whose `review_by` is before today (business time zone) with `needs_recheck`, reason `review_date_passed` (answers already flagged keep their reason) → `{cutoff, deleted_logs, flagged_verified}`. Safe to run again. Same auth as above |
 
-The evaluation runs as a script (`python -m app.reports.eval_runner`) in GitHub Actions or locally, not via HTTP (it takes minutes).
+The evaluation runs as a script (`python -m app.reports.eval_runner`) in GitHub Actions or locally, not via HTTP (it takes minutes); `--publish` makes its runs visible to the endpoints above.

@@ -9,6 +9,14 @@ from psycopg_pool import AsyncConnectionPool
 
 type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
 
+# Off: POST /chat gives the fallback with contact details and calls no provider (Admin →
+# Settings). Unset counts as on.
+BOT_ENABLED = "bot_enabled"
+
+
+async def bot_enabled(repo: "SettingsRepo") -> bool:
+    return await repo.get(BOT_ENABLED) is not False
+
 
 class SettingsRepo(Protocol):
     async def get(self, key: str) -> Json:

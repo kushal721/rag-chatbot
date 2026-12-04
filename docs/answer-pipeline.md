@@ -5,7 +5,7 @@ This document defines exactly how a question becomes an answer, a clarification 
 ## 1. Overview
 
 ```
- 0. validate · rate-limit · mask PII
+ 0. validate · bot switched off? → fallback · rate-limit · mask PII
  1. embed question
  2. verified answer strong match + entity guard "same"? ──yes──► fill placeholders ─► outcome "verified" (confidence 100)
         │ no
@@ -150,6 +150,7 @@ The public response **never** contains confidence, checks, drafts or reasons.
 
 | Value | When |
 |---|---|
+| `bot_disabled` | Step 0: the bot is switched off (Admin → Settings, `settings.bot_enabled = false`): the fallback message with the contact line, no related questions, no embedding or LLM call; logged but not grouped, so it stays out of the review queue |
 | `no_relevant_context` | Step 3: nothing relevant, LLM skipped |
 | `invalid_llm_output` | Step 4: invalid JSON after the retry |
 | `low_confidence` | Final confidence below 100 |
@@ -179,8 +180,8 @@ Details (`pipeline/logging.py`, pure rules; the repos only read and write):
 
 The admin review queue (`/admin/review`) shows:
 1. **Unanswered:** `question_groups` where `latest_confidence < 100` and `review_status = 'needs_review'`, ordered by `ask_count DESC, last_asked DESC`. Each item shows the latest draft answer, its sources, check results and the LLM's reason.
-2. **Thumbs down:** groups flagged `thumbs_down`, newest first.
-3. **Verified answers to re-check:** `needs_recheck = true` (document updated, `review_by` passed, missing live field).
+2. **Thumbs down:** groups flagged `thumbs_down`, newest first. Any review action clears the flag.
+3. **Verified answers to re-check:** active ones with `needs_recheck = true` (document updated, missing live field, or `review_date_passed` set by the daily cleanup) or a `review_by` date before today (business time zone).
 
 Review actions (FR-11):
 | Action | Effect |

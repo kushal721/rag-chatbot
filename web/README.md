@@ -1,7 +1,7 @@
 # web — Yeti Ridge Treks site and chat widget
 
 The public website of the (fictional) demo business, with the chatbot as a widget in the
-bottom-right corner of every page. The admin app (`/admin`) arrives with #27.
+bottom-right corner of every page. The admin side is at `/admin`: signed out it is a view-only demo with sample data; `/admin/login` signs in with `ADMIN_PASSWORD` and turns editing on (ADR-0010).
 
 ```bash
 npm install
