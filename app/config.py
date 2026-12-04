@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     # --- Uploads ---
     max_upload_mb: PositiveInt = 10
 
+    # --- Website crawler (#86) ---
+    crawl_max_pages: PositiveInt = 100
+    # Lets the crawler read private and loopback addresses (localhost); local development only.
+    crawl_allow_private_hosts: bool = False
+
     # --- Security ---
     admin_password: SecretStr | None = None
     admin_token_secret: SecretStr | None = None

@@ -3,10 +3,12 @@ name: Scheduled jobs
 # Times are UTC (Nepal = UTC+05:45).
 #   every 15 min  -> sync Google-Sheet-linked live data (FR-16)
 #   00:15 UTC     -> daily cleanup: log retention + verified-answer review dates (#32)
+#   20:30 UTC     -> re-read the website (#86; 02:15 in Nepal, quiet hours)
 on:
   schedule:
     - cron: "*/15 * * * *"
     - cron: "15 0 * * *"
+    - cron: "30 20 * * *"
   workflow_dispatch:
     inputs:
       job:
@@ -14,7 +16,7 @@ on:
         required: true
         default: sync-sheets
         type: choice
-        options: [sync-sheets, cleanup]
+        options: [sync-sheets, cleanup, crawl]
 
 permissions:
   contents: read
@@ -34,6 +36,8 @@ jobs:
             JOB="${{ inputs.job }}"
           elif [ "${{ github.event.schedule }}" = "15 0 * * *" ]; then
             JOB="cleanup"
+          elif [ "${{ github.event.schedule }}" = "30 20 * * *" ]; then
+            JOB="crawl"
           else
             JOB="sync-sheets"
           fi
@@ -58,6 +62,6 @@ jobs:
       - name: Call endpoint
         if: steps.guard.outputs.skip != 'true'
         run: |
-          curl -fsS --max-time 120 -X POST \
+          curl -fsS --max-time 540 -X POST \
             -H "Authorization: Bearer $CRON_SECRET" \
             "$API_URL${{ steps.pick.outputs.path }}"

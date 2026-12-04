@@ -5,17 +5,18 @@ Called by `.github/workflows/scheduled.yml`. Without CRON_SECRET they answer `50
 
 import logging
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
-from app.api.admin import _repos
+from app.api.admin import _repos, run_website_crawl
 from app.auth import password_matches
 from app.business import BusinessConfig
 from app.config import Settings
+from app.ingest import website
 from app.livedata.sheets import SheetReader, sync_dataset
 from app.privacy import retention_cutoff
 
@@ -113,3 +114,12 @@ async def cleanup(request: Request) -> CleanupOut:
         extra={"deleted_logs": deleted, "flagged_verified": flagged, "cutoff": cutoff.isoformat()},
     )
     return CleanupOut(cutoff=cutoff, deleted_logs=deleted, flagged_verified=flagged)
+
+
+@router.post("/crawl")
+async def crawl(request: Request) -> dict[str, Any]:
+    """Re-read the website (daily, scheduled.yml). Nothing to do when no site is set."""
+    repos = _repos(request)
+    if (await website.load_config(repos.settings)).address is None:
+        return {"skipped": "no website set"}
+    return await run_website_crawl(request)

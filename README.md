@@ -49,6 +49,7 @@ Full spec: [docs/answer-pipeline.md](docs/answer-pipeline.md).
 | Questions | To review (review queue) | Unanswered questions most asked first, 👎 answers, approved answers to re-check; see the draft, its confidence, the model's reason and every safety check; approve (live values become placeholders), mark out of scope or docs missing, set a topic |
 | What the bot knows | Approved answers (verified answers) | Version history, live preview, edit (a new version), retire |
 | What the bot knows | Live data | Prices, departures, fees, offers and the deposit with typed validation and change history; CSV import/export; link a Google Sheet (synced every 15 minutes) |
+| What the bot knows | Website | The site's address and paths to skip (e.g. `/finance`); crawl now or nightly; pages read, skipped (with the reason) and removed |
 | What the bot knows | Documents | Upload a new version (re-indexed; linked approved answers flagged for re-check), retire |
 | Results | Reports | Real questions for a date range or the last N questions (Markdown/CSV export), and the accuracy test runs |
 | Results | Insights | Top questions and trends, unmet demand, topics, busiest hours, weekly fallback rate |

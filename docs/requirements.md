@@ -76,6 +76,7 @@ Priority: **Must** = needed for v1 demo, **Should** = v1 if possible, **Could** 
 | FR-23 | **Admin UI** | Must | Login; review queue; verified answers (with history); documents; live data (table + sheet link); reports; insights. All questions (every logged question with guest id, answer shown, draft and confidence). Signed out, `/admin` is read-only: the real data when `ADMIN_PUBLIC_READ` is on (ADR-0011), else fictional sample data (ADR-0010); editing needs sign-in |
 | FR-24 | **Admin auth** | Must | Password login → signed expiring token; all `/admin/*` require it, except `GET` routes when `ADMIN_PUBLIC_READ` is on (ADR-0011) |
 | FR-25 | **Abuse limits** | Must | Max `MAX_QUESTIONS_PER_SESSION_PER_DAY` per session and `MAX_QUESTIONS_PER_IP_PER_DAY` per client (hashed IP); max question length 500 chars; admin login throttled (`ADMIN_LOGIN_MAX_ATTEMPTS` per `ADMIN_LOGIN_WINDOW_MINUTES`) |
+| FR-26 | **Website source** | Must | The owner sets the site address and paths the bot must not read; a crawl (on demand and nightly) stores every readable page as a versioned document (robots.txt, `noindex`, same site only); pages gone from the site stop being used. Text rendered only by JavaScript isn't read |
 
 ## 6. Non-functional requirements
 

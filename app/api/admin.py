@@ -5,6 +5,7 @@ admin route goes on `router`, whose `require_admin` dependency answers 401 witho
 `Authorization: Bearer <token>`.
 """
 
+import asyncio
 import builtins
 import logging
 import uuid
@@ -23,6 +24,8 @@ from app.auth import LoginThrottle, issue_token, password_matches, verify_token
 from app.business import BusinessConfig
 from app.config import Settings
 from app.embeddings import Embedder, EmbeddingError
+from app.ingest import website
+from app.ingest.crawl import CrawlError
 from app.ingest.index import IngestError, ingest_document
 from app.ingest.parse import FrontMatter
 from app.pipeline import review
@@ -956,6 +959,85 @@ async def put_settings(body: SettingsIn, request: Request) -> SettingsOut:
     await repos.settings.set(BOT_ENABLED, body.bot_enabled)
     logger.info("admin settings changed", extra={"bot_enabled": body.bot_enabled})
     return _settings_out(body.bot_enabled, request)
+
+
+# --- Website crawler (#86) ----------------------------------------------------------------------
+
+
+class WebsiteIn(BaseModel):
+    address: str | None = Field(default=None, max_length=500)
+    excluded: builtins.list[Annotated[str, Field(max_length=300)]] = Field(
+        default_factory=builtins.list, max_length=100
+    )
+
+
+class WebsiteOut(BaseModel):
+    address: str | None
+    excluded: builtins.list[str]
+    max_pages: int
+    last_crawl: dict[str, Any] | None
+
+
+async def _website_out(request: Request) -> WebsiteOut:
+    repos = _repos(request)
+    config = await website.load_config(repos.settings)
+    last = await website.last_crawl(repos.settings)
+    settings: Settings = request.app.state.settings
+    return WebsiteOut(
+        address=config.address,
+        excluded=list(config.excluded),
+        max_pages=settings.crawl_max_pages,
+        last_crawl=last if isinstance(last, dict) else None,
+    )
+
+
+@router.get("/website")
+async def get_website(request: Request) -> WebsiteOut:
+    return await _website_out(request)
+
+
+@router.put("/website")
+async def put_website(body: WebsiteIn, request: Request) -> WebsiteOut:
+    try:
+        await website.save_config(_repos(request).settings, body.address, body.excluded)
+    except CrawlError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    logger.info("website settings changed", extra={"excluded": len(body.excluded)})
+    return await _website_out(request)
+
+
+async def run_website_crawl(request: Request) -> dict[str, Any]:
+    """Crawl now (admin button and the daily job). 409 while another crawl runs."""
+    repos = _repos(request)
+    embedder: Embedder | None = request.app.state.embedder
+    if embedder is None:
+        raise HTTPException(503, "Embeddings aren't configured on this server (GEMINI_API_KEY).")
+    lock: asyncio.Lock | None = getattr(request.app.state, "crawl_lock", None)
+    if lock is None:
+        lock = request.app.state.crawl_lock = asyncio.Lock()
+    if lock.locked():
+        raise HTTPException(409, "A crawl is already running.")
+    settings: Settings = request.app.state.settings
+    async with lock:
+        try:
+            return await website.crawl_website(
+                settings=repos.settings,
+                documents=repos.documents,
+                embedder=embedder,
+                http=request.app.state.http,
+                clock=request.app.state.clock,
+                today=_today(request),
+                max_pages=settings.crawl_max_pages,
+                max_bytes=settings.max_upload_mb * 1_048_576,
+                allow_private=settings.crawl_allow_private_hosts,
+            )
+        except CrawlError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/website/crawl")
+async def crawl_now(request: Request) -> dict[str, Any]:
+    return await run_website_crawl(request)
 
 
 # --- Evaluation runs (#29) --------------------------------------------------------------------

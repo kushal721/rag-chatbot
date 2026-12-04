@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { business } from "../content/business";
+import { treks } from "../content/treks";
 import { fillTemplate, isStale } from "./liveData";
 import {
   AdminApiError,
@@ -945,4 +946,106 @@ export function useQuestionsSource(): QuestionsSource {
       },
     };
   }, [token, api, signOut, state.groups]);
+}
+
+// --- Website crawler (#86) ----------------------------------------------------------------------
+
+export interface CrawledPageOut {
+  url: string;
+  slug: string;
+  title: string;
+  outcome: "created" | "updated" | "unchanged";
+}
+
+export interface CrawlSummary {
+  address: string;
+  excluded: string[];
+  started_at: string;
+  finished_at: string | null;
+  pages: CrawledPageOut[];
+  skipped: { url: string; reason: string }[];
+  retired: string[];
+  limit_reached: boolean;
+  error: string | null;
+}
+
+export interface WebsiteView {
+  address: string | null;
+  excluded: string[];
+  max_pages: number;
+  last_crawl: CrawlSummary | null;
+}
+
+export interface WebsiteSource {
+  live: boolean;
+  get: () => Promise<WebsiteView>;
+  save: (address: string | null, excluded: string[]) => Promise<WebsiteView>;
+  crawl: () => Promise<CrawlSummary>;
+}
+
+const DEMO_SITE = "https://yeti-ridge.example";
+
+/** The demo: the fictional site's own pages, read the day before the demo's "now". */
+export function demoWebsite(now: string): WebsiteView {
+  const finished = new Date(Date.parse(now) - 86_400_000).toISOString();
+  const pages: CrawledPageOut[] = [
+    { url: `${DEMO_SITE}/`, slug: "web-home", title: "Trek the Himalaya with guides who call it home", outcome: "unchanged" },
+    { url: `${DEMO_SITE}/about`, slug: "web-about", title: "About us", outcome: "unchanged" },
+    ...treks.map((t) => ({
+      url: `${DEMO_SITE}/treks/${t.slug}`,
+      slug: `web-treks-${t.slug}`,
+      title: t.title,
+      outcome: "unchanged" as const,
+    })),
+  ];
+  return {
+    address: `${DEMO_SITE}/`,
+    excluded: ["/finance", "/account/*"],
+    max_pages: 100,
+    last_crawl: {
+      address: `${DEMO_SITE}/`,
+      excluded: ["/finance", "/account/*"],
+      started_at: new Date(Date.parse(finished) - 40_000).toISOString(),
+      finished_at: finished,
+      pages,
+      skipped: [
+        { url: `${DEMO_SITE}/admin`, reason: "blocked by robots.txt" },
+        { url: `${DEMO_SITE}/finance`, reason: "excluded (/finance)" },
+      ],
+      retired: [],
+      limit_reached: false,
+      error: null,
+    },
+  };
+}
+
+export function useWebsiteSource(): WebsiteSource {
+  const { token, api, signOut } = useAdminSession();
+  const { state } = useAdminStore();
+  return useMemo<WebsiteSource>(() => {
+    if (api) {
+      const call = async <T,>(path: string, init?: RequestInit): Promise<T> => {
+        try {
+          return await adminFetch<T>(token, path, init);
+        } catch (e) {
+          if (e instanceof AdminApiError && e.status === 401) signOut();
+          throw e;
+        }
+      };
+      return {
+        live: true,
+        get: () => call<WebsiteView>("/admin/website"),
+        save: (address, excluded) =>
+          call<WebsiteView>("/admin/website", { method: "PUT", body: JSON.stringify({ address, excluded }) }),
+        crawl: () => call<CrawlSummary>("/admin/website/crawl", { method: "POST" }),
+      };
+    }
+    const viewOnly = () => Promise.reject(new EditError("View-only demo: sign in to change the website settings."));
+    return {
+      live: false,
+      get: async () => demoWebsite(state.now),
+      save: viewOnly,
+      crawl: viewOnly,
+    };
+  }, [token, api, signOut, state.now]);
 }
